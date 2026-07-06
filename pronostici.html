@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=3">
+  <link rel="stylesheet" href="pronostici.css?v=4">
 </head>
 <body>
 
@@ -162,6 +162,10 @@
         <span class="material-icons-round">build</span>
         <span>Admin</span>
       </button>
+      <button class="tab-btn" data-tab="profilo" onclick="showTab('profilo')">
+        <span class="material-icons-round">person</span>
+        <span>Profilo</span>
+      </button>
       <button class="tab-btn" data-tab="regolamento" onclick="showTab('regolamento')">
         <span class="material-icons-round">menu_book</span>
         <span>Regole</span>
@@ -229,6 +233,14 @@
           <h2>Amministrazione</h2>
         </div>
         <div id="admin-content"></div>
+      </div>
+
+      <!-- ── PROFILO ── -->
+      <div id="tab-profilo" class="tab-panel">
+        <div class="panel-header">
+          <h2>Il mio Profilo</h2>
+        </div>
+        <div id="profilo-content"></div>
       </div>
 
       <!-- ── REGOLAMENTO ── -->
@@ -312,7 +324,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=3"></script>
+  <script src="pronostici-app.js?v=4"></script>
   <datalist id="squadre-datalist"></datalist>
 </body>
 </html>

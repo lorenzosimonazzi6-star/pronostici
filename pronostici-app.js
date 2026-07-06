@@ -496,7 +496,8 @@ function loadLega(legaId) {
   _on(`pronostici/leghe/${legaId}/database`, snap => {
     const raw = snap.val() || {};
     S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
-    if (S.tab === 'admin') renderAdmin();
+    if (S.tab === 'admin')   renderAdmin();
+    if (S.tab === 'profilo') renderProfilo();
     updateSquadreDatelist();
   });
 
@@ -505,6 +506,7 @@ function loadLega(legaId) {
     S.scelteStagionali = snap.val() || {};
     S.miaScelta = S.scelteStagionali[uid] || null;
     if (S.tab === 'schedina') renderSchedina();
+    if (S.tab === 'profilo')  renderProfilo();
   });
 
   showTab(S.tab);
@@ -523,6 +525,31 @@ function updateSquadreDatelist() {
     opt.value = s.nome;
     datalist.appendChild(opt);
   });
+}
+
+function onAdmCompChange(i) {
+  const comp    = document.getElementById(`adm-comp-${i}`)?.value;
+  const homeSel = document.getElementById(`adm-home-id-${i}`);
+  const awaySel = document.getElementById(`adm-away-id-${i}`);
+  if (!homeSel || !awaySel) return;
+  const teams = Object.entries(S.database.squadre)
+    .filter(([, s]) => !comp || s.competizione === comp)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+  const opts = teams.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+  homeSel.innerHTML = `<option value="">— Casa —</option>${opts}`;
+  awaySel.innerHTML = `<option value="">— Ospite —</option>${opts}`;
+}
+
+function onAdmTeamChange(i) {
+  const homeId  = document.getElementById(`adm-home-id-${i}`)?.value;
+  const comp    = document.getElementById(`adm-comp-${i}`)?.value;
+  const awaySel = document.getElementById(`adm-away-id-${i}`);
+  if (!awaySel) return;
+  const teams = Object.entries(S.database.squadre)
+    .filter(([id, s]) => id !== homeId && (!comp || s.competizione === comp))
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+  awaySel.innerHTML = `<option value="">— Ospite —</option>` +
+    teams.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
 }
 
 function onTeamBlur(inputEl, hiddenId) {
@@ -547,6 +574,7 @@ function showTab(tab) {
   if (tab === 'classifica') renderClassifica();
   if (tab === 'calendario') renderCalendario(curCalView());
   if (tab === 'admin')      renderAdmin();
+  if (tab === 'profilo')    renderProfilo();
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -783,43 +811,88 @@ function renderSchedina() {
 }
 
 /* ═══════════════════════════════════════════════════════
-   SCELTA STAGIONALE BANNER
+   SCELTA STAGIONALE BANNER (compatto, schedina)
 ═══════════════════════════════════════════════════════ */
 function renderSceltaBanner() {
   const hasDB = Object.keys(S.database.squadre).length > 0;
   if (!hasDB) return '';
-
   if (S.miaScelta) {
     return `<div class="scelta-banner">
       <h3>🏟️ La tua scelta stagionale</h3>
       <div class="scelta-chosen">
-        <span class="badge-team">⚽ ${S.miaScelta.squadraNome || '?'}</span>
-        <span class="badge-team">🎯 ${S.miaScelta.giocatoreName || '?'}</span>
-        <button class="btn-sm" onclick="openSceltaForm()">Modifica</button>
+        <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
+        <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
+        <button class="btn-sm" onclick="showTab('profilo')">Modifica</button>
       </div>
     </div>`;
   }
+  return `<div class="scelta-banner scelta-banner-cta">
+    <span class="material-icons-round" style="color:var(--accent)">warning</span>
+    <span>Nessuna scelta stagionale.</span>
+    <button class="btn-sm" onclick="showTab('profilo')">Vai al Profilo</button>
+  </div>`;
+}
 
-  // Form selezione
-  const competizioni = [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))];
-  return `<div class="scelta-banner">
+/* ═══════════════════════════════════════════════════════
+   PROFILO TAB
+═══════════════════════════════════════════════════════ */
+function renderProfilo() {
+  const el = document.getElementById('profilo-content');
+  if (!el) return;
+
+  const hasDB = Object.keys(S.database.squadre).length > 0;
+  const competizioni = hasDB
+    ? [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))]
+    : [];
+
+  let html = `
+    <div class="profilo-card">
+      <div class="profilo-avatar">
+        <span class="material-icons-round">person</span>
+      </div>
+      <div class="profilo-info">
+        <p class="profilo-nome">${esc(S.user.nome || '—')}</p>
+        <p class="profilo-email">${esc(S.user.email || '')}</p>
+      </div>
+    </div>`;
+
+  if (!hasDB) {
+    html += `<div class="scelta-banner"><p style="color:var(--text2);text-align:center">Il database squadre non è ancora stato caricato dall'admin.</p></div>`;
+    el.innerHTML = html;
+    return;
+  }
+
+  if (S.miaScelta) {
+    html += `<div class="scelta-banner">
+      <h3>🏟️ La tua scelta stagionale</h3>
+      <div class="scelta-chosen">
+        <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
+        <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
+      </div>
+      <button class="btn-sm" style="margin-top:.75rem" onclick="S.miaScelta=null;renderProfilo()">Cambia scelta</button>
+    </div>`;
+    el.innerHTML = html;
+    return;
+  }
+
+  html += `<div class="scelta-banner">
     <h3>🏟️ Scegli la tua squadra e giocatore stagionali</h3>
     <div class="form-group" style="margin-bottom:.5rem">
       <label>Competizione</label>
-      <select id="scelta-comp" onchange="onSceltaCompChange(this.value)" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+      <select id="scelta-comp" onchange="onSceltaCompChange(this.value)" class="scelta-select">
         <option value="">— Scegli competizione —</option>
         ${competizioni.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
       </select>
     </div>
     <div class="form-group" id="scelta-squadra-group" style="display:none;margin-bottom:.5rem">
       <label>Squadra</label>
-      <select id="scelta-squadra" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+      <select id="scelta-squadra" class="scelta-select">
         <option value="">— Scegli squadra —</option>
       </select>
     </div>
     <div class="form-group" style="margin-bottom:.5rem">
       <label>Giocatore (da qualsiasi squadra)</label>
-      <select id="scelta-giocatore" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+      <select id="scelta-giocatore" class="scelta-select">
         <option value="">— Scegli giocatore —</option>
         ${Object.entries(S.database.giocatori || {}).map(([id, g]) =>
           `<option value="${esc(id)}">${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`
@@ -830,11 +903,8 @@ function renderSceltaBanner() {
       <span class="material-icons-round">save</span> Salva Scelta
     </button>
   </div>`;
-}
 
-function openSceltaForm() {
-  S.miaScelta = null;
-  renderSchedina();
+  el.innerHTML = html;
 }
 
 function onSceltaCompChange(comp) {
@@ -1583,6 +1653,10 @@ function renderAdmin() {
 
   const nSquadre   = Object.keys(S.database.squadre).length;
   const nGiocatori = Object.keys(S.database.giocatori).length;
+  const hasDB      = nSquadre > 0;
+  const competizioni = hasDB
+    ? [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))]
+    : [];
 
   el.innerHTML = `
 
@@ -1624,7 +1698,11 @@ function renderAdmin() {
           </button>
           ${nParti < 2 ? '<p class="warn-text">Servono almeno 2 partecipanti</p>' : `
             <p class="admin-hint">Genererà ${(nParti + (nParti%2)) - 1} × 2 = ${((nParti+(nParti%2))-1)*2} giornate</p>`}
-        ` : `<p class="ok-text">✓ Calendario generato — ${S.calendario.length} giornate</p>`}
+        ` : `
+          <p class="ok-text">✓ Calendario generato — ${S.calendario.length} giornate</p>
+          <button class="btn-danger" onclick="resetCalendar()" style="margin-top:.5rem">
+            <span class="material-icons-round" style="font-size:1rem;vertical-align:middle">delete</span> Azzera calendario
+          </button>`}
       </div>
     </div>
 
@@ -1663,16 +1741,28 @@ function renderAdmin() {
           ${Array.from({length:10},(_,i) => `
             <div class="admin-match-row">
               <span class="match-num">${i+1}</span>
-              <input type="text" id="adm-home-${i}" placeholder="Casa" class="inp-team"
-                     list="squadre-datalist"
-                     onblur="onTeamBlur(this,'adm-home-id-${i}')">
-              <input type="hidden" id="adm-home-id-${i}">
-              <span style="color:var(--text3)">vs</span>
-              <input type="text" id="adm-away-${i}" placeholder="Ospite" class="inp-team"
-                     list="squadre-datalist"
-                     onblur="onTeamBlur(this,'adm-away-id-${i}')">
-              <input type="hidden" id="adm-away-id-${i}">
-              <input type="text" id="adm-comp-${i}" placeholder="Competizione" class="inp-comp">
+              ${hasDB ? `
+                <select id="adm-comp-${i}" class="inp-comp-sel" onchange="onAdmCompChange(${i})">
+                  <option value="">— Competizione —</option>
+                  ${competizioni.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+                </select>
+                <select id="adm-home-id-${i}" class="inp-team-sel" onchange="onAdmTeamChange(${i})">
+                  <option value="">— Casa —</option>
+                </select>
+                <span style="color:var(--text3)">vs</span>
+                <select id="adm-away-id-${i}" class="inp-team-sel">
+                  <option value="">— Ospite —</option>
+                </select>
+              ` : `
+                <input type="text" id="adm-home-${i}" placeholder="Casa" class="inp-team"
+                       list="squadre-datalist" onblur="onTeamBlur(this,'adm-home-id-${i}')">
+                <input type="hidden" id="adm-home-id-${i}">
+                <span style="color:var(--text3)">vs</span>
+                <input type="text" id="adm-away-${i}" placeholder="Ospite" class="inp-team"
+                       list="squadre-datalist" onblur="onTeamBlur(this,'adm-away-id-${i}')">
+                <input type="hidden" id="adm-away-id-${i}">
+                <input type="text" id="adm-comp-${i}" placeholder="Competizione" class="inp-comp">
+              `}
               <input type="datetime-local" id="adm-kick-${i}" class="inp-kick" style="color-scheme:dark">
             </div>`).join('')}
         </div>
@@ -1839,6 +1929,19 @@ async function uploadDatabase() {
 /* ═══════════════════════════════════════════════════════
    AZIONI ADMIN
 ═══════════════════════════════════════════════════════ */
+async function resetCalendar() {
+  if (!confirm('Azzerare il calendario? Gli abbinamenti verranno eliminati.\nSchedine e punteggi già creati NON verranno toccati.')) return;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/calendario`).remove();
+    toast('Calendario azzerato', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
 async function generateCalendar() {
   const ids = Object.keys(S.parti);
   if (ids.length < 2) return toast('Servono almeno 2 partecipanti', 'err');
@@ -1894,13 +1997,18 @@ async function createSchedina() {
   if (!bonusVal) return toast('Seleziona la partita bonus 🔥', 'err');
   if (S.schList.find(s => s.round === round)) return toast(`Giornata ${round} già creata`, 'err');
 
+  const dbLoaded = Object.keys(S.database.squadre).length > 0;
   const matches = [];
   for (let i = 0; i < 10; i++) {
-    const home   = (document.getElementById(`adm-home-${i}`)?.value || '').trim();
-    const away   = (document.getElementById(`adm-away-${i}`)?.value || '').trim();
     const comp   = (document.getElementById(`adm-comp-${i}`)?.value || '').trim();
     const homeId = (document.getElementById(`adm-home-id-${i}`)?.value || '').trim() || null;
     const awayId = (document.getElementById(`adm-away-id-${i}`)?.value || '').trim() || null;
+    const home   = dbLoaded
+      ? (homeId ? S.database.squadre[homeId]?.nome || '' : '')
+      : (document.getElementById(`adm-home-${i}`)?.value || '').trim();
+    const away   = dbLoaded
+      ? (awayId ? S.database.squadre[awayId]?.nome || '' : '')
+      : (document.getElementById(`adm-away-${i}`)?.value || '').trim();
     const kickStr = document.getElementById(`adm-kick-${i}`)?.value;
     if (!home || !away) return toast(`Partita ${i+1}: inserisci casa e ospite`, 'err');
     matches.push({

@@ -1233,3 +1233,85 @@ input, select, button { font-family: inherit; font-size: 1rem; }
    BADGE PERSONAL PLAYER
 ═══════════════════════════════════════════════ */
 .badge-personal { font-size: .7rem; padding: .1rem .4rem; background: color-mix(in srgb, var(--accent3) 20%, var(--bg2)); color: var(--accent3); border-radius: 10px; font-weight: 700; }
+
+/* ═══════════════════════════════════════════════
+   PROFILO TAB
+═══════════════════════════════════════════════ */
+.profilo-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.profilo-avatar {
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg2));
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent);
+  font-size: 1.6rem;
+  flex-shrink: 0;
+}
+.profilo-nome  { font-weight: 700; font-size: 1.05rem; color: var(--text); }
+.profilo-email { font-size: .82rem; color: var(--text3); margin-top: .15rem; }
+
+.scelta-banner-cta {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+  border-color: var(--accent);
+}
+.scelta-select {
+  width: 100%;
+  padding: .5rem;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: .9rem;
+}
+
+/* ═══════════════════════════════════════════════
+   ADMIN MATCH ROW — CASCADING SELECTS
+═══════════════════════════════════════════════ */
+.inp-comp-sel {
+  flex: 1 1 130px;
+  min-width: 110px;
+  padding: .35rem .5rem;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: .82rem;
+}
+.inp-team-sel {
+  flex: 1 1 140px;
+  min-width: 120px;
+  padding: .35rem .5rem;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: .82rem;
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .45rem 1rem;
+  background: transparent;
+  border: 1px solid var(--danger, #e74c3c);
+  color: var(--danger, #e74c3c);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 600;
+  transition: background .2s, color .2s;
+}
+.btn-danger:hover { background: color-mix(in srgb, var(--danger,#e74c3c) 15%, transparent); }
