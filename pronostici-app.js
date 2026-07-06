@@ -77,7 +77,7 @@ auth.onAuthStateChanged(user => {
 /* ═══════════════════════════════════════════════════════
    BOOT
 ═══════════════════════════════════════════════════════ */
-function boot(user) {
+async function boot(user) {
   S.user = {
     uid:    user.uid,
     nome:   user.displayName || user.email.split('@')[0],
@@ -89,8 +89,26 @@ function boot(user) {
   if (saved && saved.uid === uid && saved.legaId) {
     S.user.legaId = saved.legaId;
     loadLega(saved.legaId);
-  } else {
-    showLegaScreen();
+    return;
+  }
+
+  // Nessuna lega in localStorage: cerca le leghe dell'utente su Firebase
+  loading(true);
+  try {
+    const snap    = await db.ref(`pronostici/users/${uid}/leghe`).once('value');
+    const legheIds = snap.exists() ? Object.keys(snap.val()) : [];
+    if (legheIds.length === 1) {
+      const legaId = legheIds[0];
+      S.user.legaId = legaId;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
+      loadLega(legaId);
+    } else {
+      await showLegaScreen(legheIds);
+    }
+  } catch(e) {
+    await showLegaScreen([]);
+  } finally {
+    loading(false);
   }
 }
 
@@ -103,12 +121,61 @@ function showAuthScreen() {
   document.getElementById('app-screen').style.display   = 'none';
 }
 
-function showLegaScreen() {
+async function showLegaScreen(legheIds) {
   document.getElementById('auth-screen').style.display  = 'none';
   document.getElementById('lega-screen').style.display  = '';
   document.getElementById('app-screen').style.display   = 'none';
   const label = document.getElementById('lega-user-label');
   if (label) label.textContent = `Ciao, ${S.user.nome}!`;
+
+  // Se legheIds non è passato, interroga Firebase (es. dopo exitLega)
+  if (!legheIds) {
+    try {
+      const snap = await db.ref(`pronostici/users/${uid}/leghe`).once('value');
+      legheIds = snap.exists() ? Object.keys(snap.val()) : [];
+    } catch(e) {
+      legheIds = [];
+    }
+  }
+
+  const mieEl = document.getElementById('lega-mie-leghe');
+  if (!mieEl) return;
+
+  if (legheIds.length === 0) {
+    mieEl.style.display = 'none';
+    return;
+  }
+
+  mieEl.style.display = '';
+  mieEl.innerHTML = '<p class="admin-hint" style="text-align:center">Caricamento...</p>';
+
+  const leghe = [];
+  for (const id of legheIds) {
+    try {
+      const snap = await db.ref(`pronostici/leghe/${id}/info`).once('value');
+      if (snap.exists()) leghe.push({ id, ...snap.val() });
+    } catch(e) { /* lega non più accessibile */ }
+  }
+
+  if (leghe.length === 0) { mieEl.style.display = 'none'; return; }
+
+  mieEl.innerHTML = `
+    <p class="lega-mie-title">Le tue leghe</p>
+    ${leghe.map(l => `
+      <button class="btn-lega-item" onclick="rientraLega('${l.id}')">
+        <span class="material-icons-round">groups</span>
+        <span class="btn-lega-nome">${l.nome}</span>
+        <span class="material-icons-round btn-lega-arrow">chevron_right</span>
+      </button>
+    `).join('')}
+    <div class="lega-mie-sep"><span>oppure</span></div>
+  `;
+}
+
+function rientraLega(legaId) {
+  S.user.legaId = legaId;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
+  loadLega(legaId);
 }
 
 function showApp() {
@@ -157,7 +224,7 @@ async function registerUser() {
   try {
     const cred = await auth.createUserWithEmailAndPassword(email, pwd);
     await cred.user.updateProfile({ displayName: nome });
-    // onAuthStateChanged chiama boot()
+    boot(auth.currentUser); // updateProfile è async: forziamo boot col profilo aggiornato
   } catch(e) {
     toast(authErrMsg(e.code), 'err');
   } finally {
@@ -211,6 +278,7 @@ async function createLega() {
       partecipanti: { [uid]: { nome: S.user.nome, joinedAt: Date.now() } }
     });
 
+    await db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true);
     S.user.legaId = legaId;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
     toast(`Lega creata! ID: ${legaId}`, 'ok', 6000);
@@ -245,6 +313,7 @@ async function joinLega() {
       });
     }
 
+    await db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true);
     S.user.legaId = legaId;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
     loadLega(legaId);

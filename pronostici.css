@@ -114,6 +114,52 @@ input, select, button { font-family: inherit; font-size: 1rem; }
   background: radial-gradient(ellipse at top, #0d2040 0%, var(--bg) 70%);
 }
 
+.lega-mie-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.5rem;
+}
+
+.btn-lega-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 0.5rem;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btn-lega-item:hover { background: var(--bg2); border-color: var(--accent); }
+.btn-lega-item .material-icons-round { font-size: 1.1rem; color: var(--accent3); }
+.btn-lega-nome { flex: 1; text-align: left; }
+.btn-lega-arrow { color: var(--text3) !important; }
+
+.lega-mie-sep {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0 0.5rem;
+  color: var(--text3);
+  font-size: 0.8rem;
+}
+.lega-mie-sep::before,
+.lega-mie-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .lega-user-bar {
   display: flex;
   align-items: center;
