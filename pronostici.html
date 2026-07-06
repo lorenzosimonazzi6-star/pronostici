@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>Pronostici — Fantasy Arena</title>
+  <meta name="theme-color" content="#120424">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+  <link rel="stylesheet" href="pronostici.css">
+</head>
+<body>
+
+  <!-- ═══════════════════════════════════════════
+       AUTH SCREEN — Accedi / Registrati
+  ═══════════════════════════════════════════ -->
+  <div id="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <div class="auth-icon">🎯</div>
+        <h1>Pronostici</h1>
+        <p>Sfida la tua lega con i pronostici</p>
+      </div>
+
+      <div class="auth-switcher">
+        <button class="auth-sw-btn active" data-mode="login" onclick="switchAuthMode('login')">Accedi</button>
+        <button class="auth-sw-btn" data-mode="register" onclick="switchAuthMode('register')">Registrati</button>
+      </div>
+
+      <!-- Login -->
+      <div id="auth-login-form">
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="login-email" placeholder="la-tua@email.com" autocomplete="email">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="login-pwd" placeholder="Password" autocomplete="current-password">
+        </div>
+        <button class="btn-primary btn-full" onclick="loginUser()">Accedi</button>
+      </div>
+
+      <!-- Registrati -->
+      <div id="auth-register-form" style="display:none">
+        <div class="form-group">
+          <label>Il tuo nome</label>
+          <input type="text" id="reg-nome" placeholder="Es. Marco Rossi" maxlength="30" autocomplete="name">
+        </div>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="reg-email" placeholder="la-tua@email.com" autocomplete="email">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="reg-pwd" placeholder="Minimo 6 caratteri" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label>Conferma Password</label>
+          <input type="password" id="reg-pwd2" placeholder="Ripeti la password" autocomplete="new-password">
+        </div>
+        <button class="btn-primary btn-full" onclick="registerUser()">Registrati</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       LEGA SCREEN — Crea / Unisciti
+  ═══════════════════════════════════════════ -->
+  <div id="lega-screen" style="display:none">
+    <div class="auth-card">
+      <div class="lega-user-bar">
+        <span id="lega-user-label"></span>
+        <button class="btn-sm" onclick="logoutUser()">Logout</button>
+      </div>
+
+      <div class="auth-logo" style="margin-top:.5rem">
+        <div class="auth-icon">🏆</div>
+        <h1>Scegli la tua Lega</h1>
+        <p>Unisciti a una lega esistente o creane una nuova</p>
+      </div>
+
+      <div class="auth-switcher">
+        <button class="auth-sw-btn active" data-mode="join" onclick="switchLegaMode('join')">Unisciti</button>
+        <button class="auth-sw-btn" data-mode="create" onclick="switchLegaMode('create')">Crea Lega</button>
+      </div>
+
+      <div id="lega-join-form">
+        <div class="form-group">
+          <label>ID Lega</label>
+          <input type="text" id="join-lega-id" placeholder="Inserisci l'ID della lega">
+        </div>
+        <div class="form-group">
+          <label>Password (se richiesta)</label>
+          <input type="password" id="join-password" placeholder="Lascia vuoto se non richiesta">
+        </div>
+        <button class="btn-primary btn-full" onclick="joinLega()">Entra nella Lega</button>
+      </div>
+
+      <div id="lega-create-form" style="display:none">
+        <div class="form-group">
+          <label>Nome della Lega</label>
+          <input type="text" id="create-lega-name" placeholder="Es. Lega degli Amici" maxlength="50">
+        </div>
+        <div class="form-group">
+          <label>Password (opzionale)</label>
+          <input type="password" id="create-password" placeholder="Lascia vuoto per nessuna password">
+        </div>
+        <button class="btn-primary btn-full" onclick="createLega()">Crea Lega</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       MAIN APP
+  ═══════════════════════════════════════════ -->
+  <div id="app-screen" style="display:none">
+
+    <!-- Top Nav -->
+    <nav id="top-nav">
+      <div class="nav-left">
+        <div class="nav-brand">
+          <span class="nav-icon">🎯</span>
+          <span id="nav-lega-name">Lega</span>
+        </div>
+      </div>
+      <div class="nav-right">
+        <span id="nav-user-name" class="nav-user"></span>
+        <button class="nav-icon-btn" onclick="exitLega()" title="Cambia lega">
+          <span class="material-icons-round">logout</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Tab Bar -->
+    <div id="tab-bar">
+      <button class="tab-btn active" data-tab="schedina" onclick="showTab('schedina')">
+        <span class="material-icons-round">receipt_long</span>
+        <span>Schedina</span>
+      </button>
+      <button class="tab-btn" data-tab="classifica" onclick="showTab('classifica')">
+        <span class="material-icons-round">leaderboard</span>
+        <span>Classifica</span>
+      </button>
+      <button class="tab-btn" data-tab="calendario" onclick="showTab('calendario')">
+        <span class="material-icons-round">emoji_events</span>
+        <span>Calendario</span>
+      </button>
+      <button class="tab-btn admin-tab" data-tab="admin" onclick="showTab('admin')" style="display:none">
+        <span class="material-icons-round">build</span>
+        <span>Admin</span>
+      </button>
+      <button class="tab-btn" data-tab="regolamento" onclick="showTab('regolamento')">
+        <span class="material-icons-round">menu_book</span>
+        <span>Regole</span>
+      </button>
+    </div>
+
+    <!-- Main Content -->
+    <main id="main-content">
+
+      <!-- ── SCHEDINA ── -->
+      <div id="tab-schedina" class="tab-panel active">
+        <div class="panel-header">
+          <h2>Schedina</h2>
+          <div class="round-filter">
+            <span class="material-icons-round">filter_list</span>
+            <select id="round-select" onchange="onRoundChange(this.value)">
+              <option value="">— Giornata —</option>
+            </select>
+          </div>
+        </div>
+        <div id="schedina-content">
+          <div class="empty-state">
+            <span class="material-icons-round">receipt_long</span>
+            <p>Nessuna schedina disponibile</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── CLASSIFICA ── -->
+      <div id="tab-classifica" class="tab-panel">
+        <div class="panel-header">
+          <h2>Classifiche</h2>
+        </div>
+        <div id="classifica-content">
+          <div class="empty-state">
+            <span class="material-icons-round">leaderboard</span>
+            <p>Nessun punteggio ancora</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── CALENDARIO ── -->
+      <div id="tab-calendario" class="tab-panel">
+        <div class="panel-header">
+          <h2>Sfide Dirette</h2>
+          <div class="round-filter">
+            <span class="material-icons-round">filter_list</span>
+            <select id="cal-round-select" onchange="renderCalendario(this.value)">
+              <option value="standing">Classifica Sfide</option>
+            </select>
+          </div>
+        </div>
+        <div id="calendario-content">
+          <div class="empty-state">
+            <span class="material-icons-round">calendar_month</span>
+            <p>Calendario non ancora generato</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── ADMIN ── -->
+      <div id="tab-admin" class="tab-panel">
+        <div class="panel-header">
+          <h2>Amministrazione</h2>
+        </div>
+        <div id="admin-content"></div>
+      </div>
+
+      <!-- ── REGOLAMENTO ── -->
+      <div id="tab-regolamento" class="tab-panel">
+        <div class="panel-header">
+          <h2>Regolamento</h2>
+        </div>
+        <div class="regolamento-body">
+          <section class="reg-section">
+            <h3>🎯 Obiettivo</h3>
+            <p>Pronostica le 10 partite della schedina e accumula punti per scalare la classifica. Ogni giornata ti scontri con un avversario in un girone all'italiana di andata e ritorno.</p>
+          </section>
+          <section class="reg-section">
+            <h3>📋 Tipi di pronostico</h3>
+            <ul>
+              <li><strong>Semplice (illimitati):</strong> <span class="badge-type s1">1</span> vittoria casa, <span class="badge-type sx">X</span> pareggio, <span class="badge-type s2">2</span> vittoria ospite</li>
+              <li><strong>Speciale (max 2 per schedina):</strong> <span class="badge-type sp">GG</span> entrambi segnano, <span class="badge-type sp">NG</span> almeno uno non segna, <span class="badge-type sp">U2.5</span> under, <span class="badge-type sp">O2.5</span> over</li>
+              <li><strong>Doppia Chance (max 1 per schedina):</strong> <span class="badge-type dc">1X</span> <span class="badge-type dc">X2</span> <span class="badge-type dc">12</span></li>
+            </ul>
+          </section>
+          <section class="reg-section">
+            <h3>⭐ Partita Jolly</h3>
+            <p>Ogni partecipante sceglie liberamente una delle 10 partite come jolly. Se indovinata:</p>
+            <ul>
+              <li>Con pronostico semplice o speciale → <strong>3 punti</strong></li>
+              <li>Con doppia chance → <strong>2 punti</strong></li>
+            </ul>
+            <p class="reg-note">La jolly non può coincidere con quella del tuo avversario diretto. Chi pronostica per primo ha priorità — il secondo si adatta.</p>
+          </section>
+          <section class="reg-section">
+            <h3>🔥 Partita Bonus</h3>
+            <p>L'admin designa una partita bonus da <strong>3 punti</strong>, uguale per tutti i partecipanti della lega. Non può coincidere con la tua jolly.</p>
+          </section>
+          <section class="reg-section">
+            <h3>🏆 Punteggio per schedina</h3>
+            <ul>
+              <li>Pronostico corretto (partita normale): <strong>1 punto</strong></li>
+              <li>Jolly corretta con semplice/speciale: <strong>3 punti</strong></li>
+              <li>Jolly corretta con doppia chance: <strong>2 punti</strong></li>
+              <li>Bonus corretta (qualunque tipo): <strong>3 punti</strong></li>
+              <li>Massimo per schedina: <strong>14 punti</strong></li>
+            </ul>
+          </section>
+          <section class="reg-section">
+            <h3>⚔️ Sfide Dirette</h3>
+            <p>Ogni giornata è abbinata a uno scontro diretto (girone all'italiana, andata e ritorno):</p>
+            <ul>
+              <li>Chi fa più punti schedina: <strong>3 punti sfida</strong></li>
+              <li>Parità di punti schedina: <strong>1 punto sfida a testa</strong></li>
+              <li>Chi ne fa meno: <strong>0 punti sfida</strong></li>
+            </ul>
+          </section>
+          <section class="reg-section">
+            <h3>📐 Vincoli avversario</h3>
+            <ul>
+              <li>La tua jolly deve essere diversa da quella dell'avversario (priorità a chi invia prima)</li>
+              <li>Non puoi usare la stessa giocata <em>speciale</em> o <em>doppia chance</em> sulla stessa partita dell'avversario (es: se lui gioca 1X su Lazio-Inter, tu non puoi giocare 1X sulla stessa — ma puoi giocare X2, 1, X, 2, GG, ecc.)</li>
+              <li>I pronostici semplici (1, X, 2) non hanno vincoli: entrambi possono giocare lo stesso segno</li>
+            </ul>
+          </section>
+          <section class="reg-section">
+            <h3>🔒 Invio definitivo</h3>
+            <p>Una volta inviato il pronostico non è più modificabile. La deadline è impostata dall'admin. Dopo la deadline i pronostici non possono essere inseriti.</p>
+          </section>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast"></div>
+
+  <!-- Loading overlay -->
+  <div id="loading" class="loading-overlay" style="display:none">
+    <div class="loading-spinner"></div>
+  </div>
+
+  <!-- Firebase SDK (compat v9) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+  <script src="pronostici-app.js"></script>
+</body>
+</html>
