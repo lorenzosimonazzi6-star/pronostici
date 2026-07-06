@@ -25,11 +25,17 @@ const DOUBLE  = ['1X','X2','12'];
 const MAX_SPECIAL = 2;
 const MAX_DOUBLE  = 1;
 
-// Punteggi
+// Punteggi base
 const PTS_BASE         = 1;
-const PTS_JOLLY_SIMPLE = 3;   // jolly corretta con semplice o speciale
-const PTS_JOLLY_DOUBLE = 2;   // jolly corretta con doppia chance
-const PTS_BONUS        = 3;   // partita bonus admin (qualunque tipo)
+const PTS_JOLLY_SIMPLE = 3;
+const PTS_JOLLY_DOUBLE = 2;
+const PTS_BONUS        = 3;
+
+// Punteggi nuovi (combo + personal)
+const PTS_COMBO_SCORE   = 8;
+const PTS_COMBO_COMBO   = 5;
+const PTS_COMBO_SCORER  = 3;
+const PTS_PERSONAL      = 3;
 
 const STORAGE_KEY = 'pron_v1';
 
@@ -40,21 +46,30 @@ let db, auth;
 let uid = null;
 
 let S = {
-  user      : null,   // { uid, nome, legaId }
-  legaInfo  : null,   // { nome, adminUid, pwdHash, createdAt }
-  parti     : {},     // uid → { nome }
-  calendario: [],     // [{ round, matches:[{home,away}] }]
-  schedine  : {},     // schId → raw firebase data
-  schList   : [],     // [{ id, round, status, deadline }] ordinati
-  standing  : {},     // uid → { w,d,l,pf,pa,pts }
-  sfide     : {},     // round → uid → { opponent, pts, oppPts, result }
+  user      : null,
+  legaInfo  : null,
+  parti     : {},
+  calendario: [],
+  schedine  : {},
+  schList   : [],
+  standing  : {},
+  sfide     : {},
   isAdmin   : false,
   tab       : 'schedina',
-  selSchId  : null
+  selSchId  : null,
+  database        : { squadre: {}, giocatori: {} },
+  scelteStagionali: {},
+  miaScelta       : null
 };
 
 // Draft locale — non inviato
 let draft = { preds: {}, jolly: null };
+
+// Draft combo
+let draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
+
+let _booting       = false;   // guard contro double-boot
+let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
 
 /* ═══════════════════════════════════════════════════════
    INIT FIREBASE
@@ -63,7 +78,6 @@ firebase.initializeApp(FIREBASE_CONFIG);
 db   = firebase.database();
 auth = firebase.auth();
 
-// Ascolta lo stato auth — gestisce login, logout e refresh pagina
 auth.onAuthStateChanged(user => {
   if (user) {
     uid = user.uid;
@@ -78,6 +92,8 @@ auth.onAuthStateChanged(user => {
    BOOT
 ═══════════════════════════════════════════════════════ */
 async function boot(user) {
+  if (_booting) return;
+  _booting = true;
   S.user = {
     uid:    user.uid,
     nome:   user.displayName || user.email.split('@')[0],
@@ -92,7 +108,6 @@ async function boot(user) {
     return;
   }
 
-  // Nessuna lega in localStorage: cerca le leghe dell'utente su Firebase
   loading(true);
   try {
     const snap    = await db.ref(`pronostici/users/${uid}/leghe`).once('value');
@@ -109,6 +124,7 @@ async function boot(user) {
     await showLegaScreen([]);
   } finally {
     loading(false);
+    _booting = false;
   }
 }
 
@@ -128,7 +144,6 @@ async function showLegaScreen(legheIds) {
   const label = document.getElementById('lega-user-label');
   if (label) label.textContent = `Ciao, ${S.user.nome}!`;
 
-  // Se legheIds non è passato, interroga Firebase (es. dopo exitLega)
   if (!legheIds) {
     try {
       const snap = await db.ref(`pronostici/users/${uid}/leghe`).once('value');
@@ -162,9 +177,9 @@ async function showLegaScreen(legheIds) {
   mieEl.innerHTML = `
     <p class="lega-mie-title">Le tue leghe</p>
     ${leghe.map(l => `
-      <button class="btn-lega-item" onclick="rientraLega('${l.id}')">
+      <button class="btn-lega-item" data-id="${esc(l.id)}" onclick="rientraLega(this.dataset.id)">
         <span class="material-icons-round">groups</span>
-        <span class="btn-lega-nome">${l.nome}</span>
+        <span class="btn-lega-nome">${esc(l.nome)}</span>
         <span class="material-icons-round btn-lega-arrow">chevron_right</span>
       </button>
     `).join('')}
@@ -202,7 +217,6 @@ async function loginUser() {
   loading(true);
   try {
     await auth.signInWithEmailAndPassword(email, pwd);
-    // onAuthStateChanged chiama boot()
   } catch(e) {
     toast(authErrMsg(e.code), 'err');
   } finally {
@@ -224,7 +238,7 @@ async function registerUser() {
   try {
     const cred = await auth.createUserWithEmailAndPassword(email, pwd);
     await cred.user.updateProfile({ displayName: nome });
-    boot(auth.currentUser); // updateProfile è async: forziamo boot col profilo aggiornato
+    boot(auth.currentUser);
   } catch(e) {
     toast(authErrMsg(e.code), 'err');
   } finally {
@@ -236,7 +250,6 @@ async function logoutUser() {
   if (!confirm('Vuoi uscire dall\'account?')) return;
   localStorage.removeItem(STORAGE_KEY);
   await auth.signOut();
-  // onAuthStateChanged mostra auth screen
 }
 
 function authErrMsg(code) {
@@ -326,7 +339,6 @@ async function searchLeghe(query) {
     return;
   }
 
-  // Un solo risultato: selezione automatica
   if (matches.length === 1) {
     resultsEl.innerHTML = '';
     selectLega(matches[0].id, matches[0].nome);
@@ -334,15 +346,19 @@ async function searchLeghe(query) {
   }
 
   resultsEl.innerHTML = matches.map(l => `
-    <button class="btn-lega-item" onclick="selectLega('${l.id}', '${l.nome.replace(/'/g,"\\'")}')">
+    <button class="btn-lega-item" data-id="${esc(l.id)}" data-nome="${esc(l.nome)}" onclick="selectLegaFromBtn(this)">
       <span class="material-icons-round">groups</span>
-      <span class="btn-lega-nome">${l.nome}</span>
+      <span class="btn-lega-nome">${esc(l.nome)}</span>
       <span class="material-icons-round btn-lega-arrow">chevron_right</span>
     </button>
   `).join('');
 
   document.getElementById('join-pwd-section').style.display = 'none';
   _joinLegaId = null;
+}
+
+function selectLegaFromBtn(btn) {
+  selectLega(btn.dataset.id, btn.dataset.nome);
 }
 
 async function selectLega(legaId, legaNome) {
@@ -391,14 +407,18 @@ async function joinLega() {
 
 function exitLega() {
   if (!confirm('Vuoi uscire dalla lega? Potrai rientrare con lo stesso ID.')) return;
-  const oldLegaId = S.user?.legaId;
-  if (oldLegaId) db.ref(`pronostici/leghe/${oldLegaId}`).off();
+  _legaListeners.forEach(r => r.off());
+  _legaListeners = [];
+  _booting = false;
   localStorage.removeItem(STORAGE_KEY);
   S.user.legaId = null;
   S.legaInfo = null; S.parti = {}; S.calendario = []; S.schedine = {};
   S.schList = []; S.standing = {}; S.sfide = {}; S.selSchId = null;
   S.isAdmin = false; S.tab = 'schedina';
+  S.database = { squadre: {}, giocatori: {} };
+  S.scelteStagionali = {}; S.miaScelta = null;
   draft = { preds:{}, jolly:null };
+  draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
   showLegaScreen();
 }
 
@@ -406,10 +426,19 @@ function exitLega() {
    LOAD LEGA — Firebase listeners
 ═══════════════════════════════════════════════════════ */
 function loadLega(legaId) {
+  // Rimuovi listener precedenti prima di attaccarne di nuovi
+  _legaListeners.forEach(r => r.off());
+  _legaListeners = [];
   showApp();
 
+  const _on = (path, cb) => {
+    const ref = db.ref(path);
+    ref.on('value', cb);
+    _legaListeners.push(ref);
+  };
+
   // ── Info lega ──
-  db.ref(`pronostici/leghe/${legaId}/info`).on('value', snap => {
+  _on(`pronostici/leghe/${legaId}/info`, snap => {
     S.legaInfo = snap.val() || {};
     S.isAdmin  = S.legaInfo.adminUid === uid;
     document.getElementById('nav-lega-name').textContent = S.legaInfo.nome || 'Lega';
@@ -420,7 +449,7 @@ function loadLega(legaId) {
   });
 
   // ── Partecipanti ──
-  db.ref(`pronostici/leghe/${legaId}/partecipanti`).on('value', snap => {
+  _on(`pronostici/leghe/${legaId}/partecipanti`, snap => {
     S.parti = snap.val() || {};
     if (S.tab === 'classifica') renderClassifica();
     if (S.tab === 'calendario') renderCalendario(curCalView());
@@ -428,7 +457,7 @@ function loadLega(legaId) {
   });
 
   // ── Calendario ──
-  db.ref(`pronostici/leghe/${legaId}/calendario`).on('value', snap => {
+  _on(`pronostici/leghe/${legaId}/calendario`, snap => {
     const raw = snap.val() || {};
     S.calendario = Object.entries(raw)
       .map(([r, d]) => ({ round: parseInt(r), matches: d.matches || [] }))
@@ -439,13 +468,12 @@ function loadLega(legaId) {
   });
 
   // ── Schedine ──
-  db.ref(`pronostici/leghe/${legaId}/schedine`).on('value', snap => {
+  _on(`pronostici/leghe/${legaId}/schedine`, snap => {
     S.schedine = snap.val() || {};
     S.schList  = Object.entries(S.schedine)
       .map(([id, v]) => ({ id, ...(v.info || {}) }))
       .sort((a, b) => a.round - b.round);
 
-    // Auto-select schedina attiva o più recente
     if (!S.selSchId) {
       const active = S.schList.find(s => s.status === 'open');
       S.selSchId = active?.id || (S.schList.length ? S.schList[S.schList.length-1].id : null);
@@ -459,12 +487,50 @@ function loadLega(legaId) {
   });
 
   // ── Standing sfide ──
-  db.ref(`pronostici/leghe/${legaId}/standing`).on('value', snap => {
+  _on(`pronostici/leghe/${legaId}/standing`, snap => {
     S.standing = snap.val() || {};
     if (S.tab === 'calendario') renderCalendario(curCalView());
   });
 
+  // ── Database squadre/giocatori ──
+  _on(`pronostici/leghe/${legaId}/database`, snap => {
+    const raw = snap.val() || {};
+    S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
+    if (S.tab === 'admin') renderAdmin();
+    updateSquadreDatelist();
+  });
+
+  // ── Scelte stagionali ──
+  _on(`pronostici/leghe/${legaId}/scelteStagionali`, snap => {
+    S.scelteStagionali = snap.val() || {};
+    S.miaScelta = S.scelteStagionali[uid] || null;
+    if (S.tab === 'schedina') renderSchedina();
+  });
+
   showTab(S.tab);
+}
+
+/* ═══════════════════════════════════════════════════════
+   DATALIST SQUADRE
+═══════════════════════════════════════════════════════ */
+function updateSquadreDatelist() {
+  const datalist = document.getElementById('squadre-datalist');
+  if (!datalist) return;
+  datalist.innerHTML = '';
+  const sq = S.database.squadre || {};
+  Object.values(sq).forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.nome;
+    datalist.appendChild(opt);
+  });
+}
+
+function onTeamBlur(inputEl, hiddenId) {
+  const nome = inputEl.value.trim();
+  const sq = S.database.squadre || {};
+  const found = Object.entries(sq).find(([, s]) => s.nome.toLowerCase() === nome.toLowerCase());
+  const hid = document.getElementById(hiddenId);
+  if (hid) hid.value = found ? found[0] : '';
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -508,6 +574,7 @@ function populateCalRoundSelect() {
 function onRoundChange(val) {
   S.selSchId = val || null;
   draft = { preds:{}, jolly:null };
+  draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
   renderSchedina();
 }
 
@@ -567,7 +634,6 @@ function renderSchedina() {
   const oppSubmitted = !!oppPreds?.submittedAt;
   const oppScore    = oppUid ? punteggi[oppUid] : null;
 
-  // Reset draft se non ancora in editing
   if (!submitted && !expired && Object.keys(draft.preds).length === 0 && !draft.jolly) {
     draft = { preds: {}, jolly: null };
   }
@@ -576,7 +642,7 @@ function renderSchedina() {
 
   let html = `
     <div class="sch-header">
-      <button class="btn-back-sch" onclick="S.selSchId=null;draft={preds:{},jolly:null};renderSchedina()">
+      <button class="btn-back-sch" onclick="S.selSchId=null;draft={preds:{},jolly:null};draftCombo={matchId:null,scoreHome:null,scoreAway:null,result:null,ggng:null,ou:null,goalscorerId:null};renderSchedina()">
         <span class="material-icons-round">arrow_back</span> Tutte le schedine
       </button>
       <div class="sch-meta">
@@ -587,21 +653,24 @@ function renderSchedina() {
       ${oppUid ? `
         <div class="sch-matchup">
           <span class="matchup-vs">VS</span>
-          <span class="matchup-opp">${S.parti[oppUid]?.nome || 'Avversario'}</span>
+          <span class="matchup-opp">${esc(S.parti[oppUid]?.nome || 'Avversario')}</span>
           ${oppSubmitted
             ? '<span class="matchup-submitted">✓ Pronosticato</span>'
             : '<span class="matchup-waiting">⏳ In attesa</span>'}
         </div>` : ''}
     </div>`;
 
-  // Banner punteggio (se calcolato)
+  // Banner scelta stagionale
+  html += renderSceltaBanner();
+
+  // Banner punteggio
   if (myScore !== undefined) {
     const res = oppScore !== undefined
       ? getMatchupResult(myScore.total, oppScore.total) : null;
     html += `
       <div class="my-score-banner">
         <span>Il tuo punteggio: <strong>${myScore.total} / 14 pt</strong></span>
-        ${oppScore !== undefined ? `<span>${S.parti[oppUid]?.nome}: <strong>${oppScore.total} / 14 pt</strong></span>` : ''}
+        ${oppScore !== undefined ? `<span>${esc(S.parti[oppUid]?.nome)}: <strong>${oppScore.total} / 14 pt</strong></span>` : ''}
         ${res ? `<span class="matchup-result ${res}">${matchupLabel(res)}</span>` : ''}
       </div>`;
   }
@@ -637,20 +706,35 @@ function renderSchedina() {
     const correct   = (res && predType !== undefined) ? checkPred(predType, res, threshold) : null;
     const pts       = myScore?.breakdown?.[match.id]?.points;
 
+    // Badge marcatore personale
+    let personalBadge = '';
+    if (S.miaScelta?.giocatoreId) {
+      const playerSq = S.database.giocatori?.[S.miaScelta.giocatoreId]?.squadraId;
+      if (playerSq && (match.homeId === playerSq || match.awayId === playerSq)) {
+        const scorers = res?.scorers || [];
+        if (submitted && myScore !== undefined && scorers.includes(S.miaScelta.giocatoreId)) {
+          personalBadge = `<span class="badge-personal">+3 🎯</span>`;
+        } else {
+          personalBadge = `<span class="badge-personal">⚡ Il tuo giocatore</span>`;
+        }
+      }
+    }
+
     html += `
       <div class="match-card ${isBonus ? 'bonus-match' : ''} ${isJolly ? 'jolly-match' : ''}">
         <div class="match-card-header">
           <div class="match-badges">
             ${isBonus ? `<span class="badge-bonus">🔥 Bonus +3</span>` : ''}
             ${isJolly ? `<span class="badge-jolly">⭐ Jolly</span>` : ''}
+            ${personalBadge}
           </div>
           <div class="match-teams-row">
             <div style="flex:1">
-              <div class="match-comp">${match.competition || ''}</div>
+              <div class="match-comp">${esc(match.competition || '')}</div>
               <div class="match-teams-names">
-                <span>${match.home}</span>
+                <span>${esc(match.home)}</span>
                 <span class="match-vs">vs</span>
-                <span>${match.away}</span>
+                <span>${esc(match.away)}</span>
               </div>
               <div class="match-kickoff">${fmtDateFull(match.kickoff)}</div>
             </div>
@@ -658,17 +742,15 @@ function renderSchedina() {
           </div>
         </div>`;
 
-    // Pronostico avversario
     if (oppSubmitted) {
       html += `
         <div class="opp-pred">
-          <span class="opp-pred-label">${S.parti[oppUid]?.nome}:</span>
+          <span class="opp-pred-label">${esc(S.parti[oppUid]?.nome)}:</span>
           <span class="pred-badge">${predLabel(oppType)}</span>
           ${oppIsJolly ? `<span class="badge-jolly" style="padding:.05rem .4rem;font-size:.68rem">⭐</span>` : ''}
         </div>`;
     }
 
-    // Bottoni o display
     if (canSubmit) {
       html += buildPredButtons(match.id, info.bonusMatchId, threshold, oppPreds, oppSubmitted);
       html += buildJollyToggle(match.id, info.bonusMatchId, oppIsJolly && oppSubmitted);
@@ -680,6 +762,9 @@ function renderSchedina() {
   });
 
   html += `</div>`;
+
+  // Partita Combo
+  html += buildComboSection(S.selSchId, matches, risultati, threshold, submitted, info);
 
   if (!submitted && expired) {
     html += `<div class="warn-banner">⏰ Deadline scaduta — non hai inviato il pronostico per questa giornata</div>`;
@@ -697,7 +782,229 @@ function renderSchedina() {
   el.innerHTML = html;
 }
 
-/* ── Bottoni prediction ─────────────────────────── */
+/* ═══════════════════════════════════════════════════════
+   SCELTA STAGIONALE BANNER
+═══════════════════════════════════════════════════════ */
+function renderSceltaBanner() {
+  const hasDB = Object.keys(S.database.squadre).length > 0;
+  if (!hasDB) return '';
+
+  if (S.miaScelta) {
+    return `<div class="scelta-banner">
+      <h3>🏟️ La tua scelta stagionale</h3>
+      <div class="scelta-chosen">
+        <span class="badge-team">⚽ ${S.miaScelta.squadraNome || '?'}</span>
+        <span class="badge-team">🎯 ${S.miaScelta.giocatoreName || '?'}</span>
+        <button class="btn-sm" onclick="openSceltaForm()">Modifica</button>
+      </div>
+    </div>`;
+  }
+
+  // Form selezione
+  const competizioni = [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))];
+  return `<div class="scelta-banner">
+    <h3>🏟️ Scegli la tua squadra e giocatore stagionali</h3>
+    <div class="form-group" style="margin-bottom:.5rem">
+      <label>Competizione</label>
+      <select id="scelta-comp" onchange="onSceltaCompChange(this.value)" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+        <option value="">— Scegli competizione —</option>
+        ${competizioni.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="form-group" id="scelta-squadra-group" style="display:none;margin-bottom:.5rem">
+      <label>Squadra</label>
+      <select id="scelta-squadra" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+        <option value="">— Scegli squadra —</option>
+      </select>
+    </div>
+    <div class="form-group" style="margin-bottom:.5rem">
+      <label>Giocatore (da qualsiasi squadra)</label>
+      <select id="scelta-giocatore" style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+        <option value="">— Scegli giocatore —</option>
+        ${Object.entries(S.database.giocatori || {}).map(([id, g]) =>
+          `<option value="${esc(id)}">${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`
+        ).join('')}
+      </select>
+    </div>
+    <button class="btn-primary" onclick="salvaSceltaStagionale()">
+      <span class="material-icons-round">save</span> Salva Scelta
+    </button>
+  </div>`;
+}
+
+function openSceltaForm() {
+  S.miaScelta = null;
+  renderSchedina();
+}
+
+function onSceltaCompChange(comp) {
+  const group = document.getElementById('scelta-squadra-group');
+  const sel   = document.getElementById('scelta-squadra');
+  if (!group || !sel) return;
+  if (!comp) { group.style.display = 'none'; return; }
+  group.style.display = '';
+  const squadre = Object.entries(S.database.squadre)
+    .filter(([, s]) => s.competizione === comp);
+  sel.innerHTML = '<option value="">— Scegli squadra —</option>' +
+    squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+}
+
+async function salvaSceltaStagionale() {
+  if (!S.user?.legaId) return;
+  const squadraId   = document.getElementById('scelta-squadra')?.value;
+  const giocatoreId = document.getElementById('scelta-giocatore')?.value;
+  if (!squadraId)   return toast('Seleziona una squadra', 'err');
+  if (!giocatoreId) return toast('Seleziona un giocatore', 'err');
+
+  const squadra   = S.database.squadre[squadraId];
+  const giocatore = S.database.giocatori[giocatoreId];
+  if (!squadra || !giocatore) return toast('Dati non validi', 'err');
+
+  loading(true);
+  try {
+    const data = {
+      squadraId,
+      squadraNome   : squadra.nome,
+      competizione  : squadra.competizione,
+      giocatoreId,
+      giocatoreName : giocatore.nome,
+      setAt         : Date.now()
+    };
+    await db.ref(`pronostici/leghe/${S.user.legaId}/scelteStagionali/${uid}`).set(data);
+    toast('Scelta salvata!', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   PARTITA COMBO
+═══════════════════════════════════════════════════════ */
+function buildComboSection(schId, matches, risultati, threshold, submitted, info) {
+  if (!S.miaScelta) return '';
+  const squadraId = S.miaScelta.squadraId;
+  const comboMatch = matches.find(m => m.homeId === squadraId || m.awayId === squadraId);
+  if (!comboMatch) return '';
+
+  const res = risultati[comboMatch.id];
+  const sch = S.schedine[schId];
+  const savedCombo = sch?.comboPreds?.[uid];
+  const alreadySubmitted = !!savedCombo?.submittedAt;
+
+  // Giocatori del match
+  const homeGiocatori = Object.entries(S.database.giocatori || {})
+    .filter(([, g]) => g.squadraId === comboMatch.homeId);
+  const awayGiocatori = Object.entries(S.database.giocatori || {})
+    .filter(([, g]) => g.squadraId === comboMatch.awayId);
+  const allGiocatori = [...homeGiocatori, ...awayGiocatori];
+
+  if (alreadySubmitted || (submitted && info.status !== undefined)) {
+    // Modalità lettura
+    const c = savedCombo || {};
+    return `<div class="combo-card">
+      <h3>⚡ Partita Combo — ${esc(comboMatch.home)} vs ${esc(comboMatch.away)}</h3>
+      <p style="font-size:.85rem;color:var(--text2)">
+        Risultato esatto: <strong>${c.scoreHome ?? '—'} - ${c.scoreAway ?? '—'}</strong> |
+        Esito: <strong>${c.result || '—'}</strong> |
+        GG/NG: <strong>${c.ggng || '—'}</strong> |
+        U/O: <strong>${c.ou || '—'}</strong> |
+        Marcatore: <strong>${c.goalscorerId ? esc(S.database.giocatori[c.goalscorerId]?.nome || c.goalscorerId) : '—'}</strong>
+      </p>
+    </div>`;
+  }
+
+  const dc = draftCombo;
+
+  return `<div class="combo-card">
+    <h3>⚡ Partita Combo — ${esc(comboMatch.home)} vs ${esc(comboMatch.away)}</h3>
+    <div class="combo-group">
+      <label>Risultato Esatto</label>
+      <div class="combo-score-inputs">
+        <input type="number" min="0" max="20" placeholder="0" id="combo-sh" value="${dc.scoreHome ?? ''}"
+               oninput="draftCombo.scoreHome=this.value">
+        <span style="color:var(--text3)">—</span>
+        <input type="number" min="0" max="20" placeholder="0" id="combo-sa" value="${dc.scoreAway ?? ''}"
+               oninput="draftCombo.scoreAway=this.value">
+      </div>
+    </div>
+    <div class="combo-group">
+      <label>Esito</label>
+      <div class="combo-btns">
+        ${['1','X','2'].map(v => `
+          <button class="combo-btn ${dc.result === v ? 'active' : ''}"
+                  onclick="draftCombo.result=draftCombo.result==='${v}'?null:'${v}';renderSchedina()">
+            ${v}
+          </button>`).join('')}
+      </div>
+    </div>
+    <div class="combo-group">
+      <label>Goal</label>
+      <div class="combo-btns">
+        ${['GG','NG'].map(v => `
+          <button class="combo-btn ${dc.ggng === v ? 'active' : ''}"
+                  onclick="draftCombo.ggng=draftCombo.ggng==='${v}'?null:'${v}';renderSchedina()">
+            ${v}
+          </button>`).join('')}
+      </div>
+    </div>
+    <div class="combo-group">
+      <label>Under / Over ${threshold}</label>
+      <div class="combo-btns">
+        ${['U','O'].map(v => `
+          <button class="combo-btn ${dc.ou === v ? 'active' : ''}"
+                  onclick="draftCombo.ou=draftCombo.ou==='${v}'?null:'${v}';renderSchedina()">
+            ${v === 'U' ? 'U' + threshold : 'O' + threshold}
+          </button>`).join('')}
+      </div>
+    </div>
+    ${allGiocatori.length > 0 ? `
+    <div class="combo-group">
+      <label>Marcatore</label>
+      <select id="combo-scorer" onchange="draftCombo.goalscorerId=this.value||null"
+              style="width:100%;padding:.5rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+        <option value="">— Nessuno —</option>
+        ${allGiocatori.map(([id, g]) =>
+          `<option value="${esc(id)}" ${dc.goalscorerId === id ? 'selected' : ''}>${esc(g.nome)}</option>`
+        ).join('')}
+      </select>
+    </div>` : ''}
+    <div style="margin-top:.75rem">
+      <input type="hidden" id="combo-match-id" value="${comboMatch.id}">
+      <button class="btn-primary" onclick="submitCombo('${schId}')">
+        <span class="material-icons-round">bolt</span> Salva Combo
+      </button>
+    </div>
+  </div>`;
+}
+
+async function submitCombo(schId) {
+  if (!S.user?.legaId) return;
+  const matchId = document.getElementById('combo-match-id')?.value;
+  if (!matchId) return;
+  const info = S.schedine[schId]?.info || {};
+  if (Date.now() > (info.deadline || 0)) return toast('Deadline scaduta — combo non inviabile', 'err');
+
+  draftCombo.matchId = matchId;
+
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/schedine/${schId}/comboPreds/${uid}`).set({
+      ...draftCombo,
+      submittedAt: Date.now()
+    });
+    toast('Combo salvata!', 'ok');
+  } catch(e) {
+    toast('Errore combo: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+   BOTTONI PREDICTION
+══════════════════════════════════════════════════════ */
 function buildPredButtons(matchId, bonusId, threshold, oppPreds, oppSubmitted) {
   const btns = [
     { type:'1',  label:'1',  grp:'S'  },
@@ -761,7 +1068,6 @@ function setPred(matchId, type, bonusId) {
   if (isLimitReached(matchId, type) && draft.preds[matchId] !== type) return;
   draft.preds[matchId] = (draft.preds[matchId] === type) ? null : type;
   if (draft.preds[matchId] === null) delete draft.preds[matchId];
-  // Se rimuoviamo il tipo che era jolly, manteniamo jolly (la partita esiste ancora)
   renderSchedina();
 }
 
@@ -804,7 +1110,6 @@ async function submitPredictions() {
   const errs = validateDraft(info, sch);
   if (errs.length) { toast(errs[0], 'err', 5000); return; }
 
-  // Controllo contro avversario
   const calRound = S.calendario.find(r => r.round === info.round);
   if (calRound) {
     const m = calRound.matches.find(m => m.home === uid || m.away === uid);
@@ -836,24 +1141,19 @@ function validateDraft(info, sch) {
   const errs = [];
   const matches = info.matches || [];
 
-  // Tutte le 10 partite pronosticate
   const missing = matches.filter(m => !draft.preds[m.id]);
   if (missing.length) errs.push(`Pronostica tutte le ${matches.length} partite (mancano ${missing.length})`);
 
-  // Jolly impostata
   if (!draft.jolly) errs.push('Seleziona la tua partita jolly (☆)');
 
-  // Jolly ≠ bonus
   if (draft.jolly && draft.jolly === info.bonusMatchId)
     errs.push('La jolly non può coincidere con la partita bonus 🔥');
 
-  // Limiti speciali/doppia
   const nSP = countType('SP');
   const nDC = countType('DC');
   if (nSP > MAX_SPECIAL) errs.push(`Massimo ${MAX_SPECIAL} giocate speciali (hai ${nSP})`);
   if (nDC > MAX_DOUBLE)  errs.push(`Massimo ${MAX_DOUBLE} doppia chance (hai ${nDC})`);
 
-  // Deadline
   if (Date.now() > (info.deadline || 0)) errs.push('Deadline scaduta');
 
   return errs;
@@ -862,18 +1162,16 @@ function validateDraft(info, sch) {
 function validateVsOpponent(info, oppPreds) {
   const errs = [];
 
-  // Jolly collision
   if (draft.jolly && draft.jolly === oppPreds.jolly) {
     const m = (info.matches || []).find(x => x.id === draft.jolly);
-    errs.push(`L'avversario ha già questa jolly (${m?.home||''} vs ${m?.away||''}) — scegline un'altra`);
+    errs.push(`L'avversario ha già questa jolly (${esc(m?.home||'')} vs ${esc(m?.away||'')}) — scegline un'altra`);
   }
 
-  // Special/DC collision
   for (const [matchId, type] of Object.entries(draft.preds)) {
     if (SIMPLE.includes(type)) continue;
     if (oppPreds.predictions?.[matchId] === type) {
       const m = (info.matches || []).find(x => x.id === matchId);
-      errs.push(`${m?.home||'Partita'} vs ${m?.away||''}: stessa giocata (${predLabel(type)}) dell'avversario`);
+      errs.push(`${esc(m?.home||'Partita')} vs ${esc(m?.away||'')}: stessa giocata (${predLabel(type)}) dell'avversario`);
       break;
     }
   }
@@ -884,6 +1182,7 @@ function validateVsOpponent(info, oppPreds) {
 function selectSchedina(id) {
   S.selSchId = id;
   draft = { preds:{}, jolly:null };
+  draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
   document.getElementById('round-select').value = id;
   renderSchedina();
 }
@@ -891,7 +1190,8 @@ function selectSchedina(id) {
 /* ═══════════════════════════════════════════════════════
    MOTORE SCORING
 ═══════════════════════════════════════════════════════ */
-function checkPred(type, res, threshold = 2.5) {
+function checkPred(type, res, threshold) {
+  if (threshold === undefined) threshold = 2.5;
   const { homeGoals: h, awayGoals: a } = res;
   const r   = h > a ? '1' : h < a ? '2' : 'X';
   const gg  = h > 0 && a > 0;
@@ -916,7 +1216,7 @@ function calcScore(userId, schId) {
   if (!sch) return null;
   const info  = sch.info || {};
   const pred  = sch.predictions?.[userId];
-  const res   = sch.risultati || {};
+  const risultati = sch.risultati || {};
   if (!pred?.submittedAt) return null;
 
   const thr = info.ouThreshold || 2.5;
@@ -925,7 +1225,7 @@ function calcScore(userId, schId) {
 
   (info.matches || []).forEach(match => {
     const type   = pred.predictions?.[match.id];
-    const result = res[match.id];
+    const result = risultati[match.id];
     if (!type) return;
 
     if (!result) { breakdown[match.id] = { type, points: 0, correct: null }; return; }
@@ -947,12 +1247,51 @@ function calcScore(userId, schId) {
     breakdown[match.id] = { type, points, correct };
   });
 
+  // Combo
+  const comboPred = sch.comboPreds?.[userId];
+  if (comboPred?.submittedAt && comboPred.matchId) {
+    const cr = risultati[comboPred.matchId];
+    if (cr) {
+      if (Number(comboPred.scoreHome) === cr.homeGoals && Number(comboPred.scoreAway) === cr.awayGoals) {
+        total += PTS_COMBO_SCORE;
+      }
+      const r1 = checkPred(comboPred.result, cr, thr);
+      const r2 = checkPred(comboPred.ggng, cr, thr);
+      const r3 = checkPred(comboPred.ou, cr, thr);
+      if (r1 && r2 && r3) total += PTS_COMBO_COMBO;
+      if (comboPred.goalscorerId && (cr.scorers || []).includes(comboPred.goalscorerId)) {
+        total += PTS_COMBO_SCORER;
+      }
+    }
+  }
+
+  // Marcatore personale
+  const miaS = S.scelteStagionali?.[userId];
+  if (miaS?.giocatoreId) {
+    const playerSquadra = S.database.giocatori?.[miaS.giocatoreId]?.squadraId;
+    if (playerSquadra) {
+      for (const match of info.matches || []) {
+        if (match.homeId === playerSquadra || match.awayId === playerSquadra) {
+          const mr = risultati[match.id];
+          if ((mr?.scorers || []).includes(miaS.giocatoreId)) {
+            total += PTS_PERSONAL;
+          }
+          break;
+        }
+      }
+    }
+  }
+
   return { total, breakdown };
 }
 
 async function calculateAllScores(schId) {
+  if (!S.user?.legaId) return;
   const sch = S.schedine[schId];
   if (!sch?.risultati) return toast('Inserisci prima tutti i risultati', 'err');
+  if (sch.info?.status === 'completed') {
+    if (!confirm('Punteggi già calcolati. Ricalcolare? I dati esistenti verranno sovrascritti.')) return;
+  }
 
   loading(true);
   try {
@@ -1023,7 +1362,7 @@ async function rebuildStanding() {
 }
 
 /* ═══════════════════════════════════════════════════════
-   RENDER CLASSIFICA — due tabelle separate
+   RENDER CLASSIFICA
 ═══════════════════════════════════════════════════════ */
 function renderClassifica() {
   const el = document.getElementById('classifica-content');
@@ -1033,7 +1372,6 @@ function renderClassifica() {
 }
 
 function buildSchedinaTable() {
-  // Accumula punti schedina per utente
   const totals = {};
   for (const uId of Object.keys(S.parti)) totals[uId] = { total:0, count:0 };
 
@@ -1055,7 +1393,7 @@ function buildSchedinaTable() {
         <tr class="${r.uid === uid ? 'my-row' : ''}">
           <td><span class="rank-badge rank-${r.rank}">${r.rank}</span></td>
           <td class="nome-cell">
-            ${r.nome}
+            ${esc(r.nome)}
             ${r.uid === uid ? '<span class="you-badge">Tu</span>' : ''}
           </td>
           <td class="pts-cell">${r.total}</td>
@@ -1098,7 +1436,7 @@ function buildSfideTable() {
         <tr class="${r.uid === uid ? 'my-row' : ''}">
           <td><span class="rank-badge rank-${i+1}">${i+1}</span></td>
           <td class="nome-cell">
-            ${r.nome}
+            ${esc(r.nome)}
             ${r.uid === uid ? '<span class="you-badge">Tu</span>' : ''}
           </td>
           <td>${r.g}</td>
@@ -1208,13 +1546,13 @@ function renderRound(el, round) {
         return `
           <div class="matchup-card ${(m.home===uid||m.away===uid)?'my-matchup':''}">
             <div class="matchup-side ${hWin?'winner':''}">
-              <span class="matchup-name">${S.parti[m.home]?.nome||'?'}</span>
+              <span class="matchup-name">${esc(S.parti[m.home]?.nome||'?')}</span>
               <span class="matchup-score">${hp!==undefined?hp:'—'}</span>
             </div>
             <span class="matchup-vs-badge">VS</span>
             <div class="matchup-side right ${aWin?'winner':''}">
               <span class="matchup-score">${ap!==undefined?ap:'—'}</span>
-              <span class="matchup-name">${S.parti[m.away]?.nome||'?'}</span>
+              <span class="matchup-name">${esc(S.parti[m.away]?.nome||'?')}</span>
             </div>
           </div>`;
       }).join('')}
@@ -1222,8 +1560,17 @@ function renderRound(el, round) {
 }
 
 /* ═══════════════════════════════════════════════════════
-   RENDER ADMIN
+   RENDER ADMIN — con accordion
 ═══════════════════════════════════════════════════════ */
+function toggleAdminSection(id) {
+  const body   = document.getElementById('adm-body-' + id);
+  const icon   = document.getElementById('adm-icon-' + id);
+  if (!body) return;
+  const isOpen = !body.classList.contains('closed');
+  body.classList.toggle('closed', isOpen);
+  if (icon) icon.classList.toggle('open', !isOpen);
+}
+
 function renderAdmin() {
   const el = document.getElementById('admin-content');
   if (!el) return;
@@ -1234,98 +1581,148 @@ function renderAdmin() {
   const usedRounds  = new Set(S.schList.map(s => s.round));
   const openScheds  = S.schList.filter(s => s.status !== 'completed');
 
+  const nSquadre   = Object.keys(S.database.squadre).length;
+  const nGiocatori = Object.keys(S.database.giocatori).length;
+
   el.innerHTML = `
-    <!-- Partecipanti -->
+
+    <!-- Database Squadre & Giocatori (aperta) -->
     <div class="admin-section">
-      <h3>👥 Partecipanti (${nParti})</h3>
-      <p class="admin-info">${Object.values(S.parti).map(p=>p.nome).join(', ') || '—'}</p>
-      <p class="admin-hint">
-        ID Lega: <code class="lega-id-code" onclick="copyLegaId()" title="Clicca per copiare">${S.user.legaId}</code>
-        <span style="font-size:.75rem;color:var(--text3);margin-left:.3rem">(clicca per copiare)</span>
-      </p>
-      ${!hasCalendar ? `
-        <button class="btn-primary" onclick="generateCalendar()" ${nParti < 2 ? 'disabled':''}>
-          📅 Genera Calendario Round-Robin
-        </button>
-        ${nParti < 2 ? '<p class="warn-text">Servono almeno 2 partecipanti</p>' : `
-          <p class="admin-hint">Genererà ${(nParti + (nParti%2)) - 1} × 2 = ${((nParti+(nParti%2))-1)*2} giornate</p>`}
-      ` : `<p class="ok-text">✓ Calendario generato — ${S.calendario.length} giornate</p>`}
-    </div>
-
-    <!-- Crea Schedina -->
-    <div class="admin-section">
-      <h3>📋 Pubblica Nuova Schedina</h3>
-      <div class="form-row">
-        <div class="form-group">
-          <label>Giornata</label>
-          <select id="adm-round">
-            ${Array.from({length:38},(_,i)=>i+1).map(r =>
-              `<option value="${r}" ${usedRounds.has(r)?'disabled':''}>
-                G${r}${usedRounds.has(r)?' ✓':''}
-              </option>`).join('')}
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Deadline</label>
-          <input type="datetime-local" id="adm-deadline" style="color-scheme:dark">
-        </div>
-        <div class="form-group">
-          <label>Over/Under</label>
-          <select id="adm-ou">
-            <option value="1.5">1.5</option>
-            <option value="2.5" selected>2.5</option>
-            <option value="3.5">3.5</option>
-          </select>
-        </div>
+      <div class="admin-section-header" onclick="toggleAdminSection('db')">
+        <h3>🗃️ Database Squadre &amp; Giocatori</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-db">expand_more</span>
       </div>
-
-      <div id="adm-matches-list">
-        ${Array.from({length:10},(_,i) => `
-          <div class="admin-match-row">
-            <span class="match-num">${i+1}</span>
-            <input type="text" id="adm-home-${i}" placeholder="Casa" class="inp-team">
-            <span style="color:var(--text3)">vs</span>
-            <input type="text" id="adm-away-${i}" placeholder="Ospite" class="inp-team">
-            <input type="text" id="adm-comp-${i}" placeholder="Competizione" class="inp-comp">
-            <input type="datetime-local" id="adm-kick-${i}" class="inp-kick" style="color-scheme:dark">
-          </div>`).join('')}
-      </div>
-
-      <div class="form-group" style="margin-top:.75rem">
-        <label>🔥 Partita Bonus (3 punti per tutti)</label>
-        <select id="adm-bonus">
-          <option value="">— seleziona —</option>
-          ${Array.from({length:10},(_,i)=>`<option value="m${i}">Partita ${i+1}</option>`).join('')}
-        </select>
-      </div>
-
-      <div class="admin-actions">
-        <button class="btn-primary" onclick="createSchedina()">
-          <span class="material-icons-round">publish</span> Pubblica Schedina
-        </button>
+      <div class="admin-section-body" id="adm-body-db">
+        <p class="admin-hint">Carica un CSV con colonne: Competizione, Squadra, Giocatore</p>
+        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
+          <input type="file" id="db-csv-input" accept=".csv" style="color:var(--text2);font-size:.85rem">
+          <button class="btn-secondary" onclick="uploadDatabase()">
+            <span class="material-icons-round">upload</span> Carica CSV
+          </button>
+        </div>
+        ${nSquadre > 0
+          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori caricati</p>`
+          : `<p class="admin-hint">Nessun database ancora caricato</p>`}
       </div>
     </div>
 
-    <!-- Inserimento risultati schedine aperte -->
+    <!-- Partecipanti (chiusa di default) -->
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('parti')">
+        <h3>👥 Partecipanti (${nParti})</h3>
+        <span class="admin-toggle-icon material-icons-round" id="adm-icon-parti">expand_more</span>
+      </div>
+      <div class="admin-section-body closed" id="adm-body-parti">
+        <p class="admin-info">${Object.values(S.parti).map(p=>esc(p.nome)).join(', ') || '—'}</p>
+        <p class="admin-hint">
+          ID Lega: <code class="lega-id-code" onclick="copyLegaId()" title="Clicca per copiare">${S.user.legaId}</code>
+          <span style="font-size:.75rem;color:var(--text3);margin-left:.3rem">(clicca per copiare)</span>
+        </p>
+        ${!hasCalendar ? `
+          <button class="btn-primary" onclick="generateCalendar()" ${nParti < 2 ? 'disabled':''}>
+            📅 Genera Calendario Round-Robin
+          </button>
+          ${nParti < 2 ? '<p class="warn-text">Servono almeno 2 partecipanti</p>' : `
+            <p class="admin-hint">Genererà ${(nParti + (nParti%2)) - 1} × 2 = ${((nParti+(nParti%2))-1)*2} giornate</p>`}
+        ` : `<p class="ok-text">✓ Calendario generato — ${S.calendario.length} giornate</p>`}
+      </div>
+    </div>
+
+    <!-- Crea Schedina (aperta) -->
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('crea')">
+        <h3>📋 Pubblica Nuova Schedina</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-crea">expand_more</span>
+      </div>
+      <div class="admin-section-body" id="adm-body-crea">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Giornata</label>
+            <select id="adm-round">
+              ${Array.from({length:38},(_,i)=>i+1).map(r =>
+                `<option value="${r}" ${usedRounds.has(r)?'disabled':''}>
+                  G${r}${usedRounds.has(r)?' ✓':''}
+                </option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Deadline</label>
+            <input type="datetime-local" id="adm-deadline" style="color-scheme:dark">
+          </div>
+          <div class="form-group">
+            <label>Over/Under</label>
+            <select id="adm-ou">
+              <option value="1.5">1.5</option>
+              <option value="2.5" selected>2.5</option>
+              <option value="3.5">3.5</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="adm-matches-list">
+          ${Array.from({length:10},(_,i) => `
+            <div class="admin-match-row">
+              <span class="match-num">${i+1}</span>
+              <input type="text" id="adm-home-${i}" placeholder="Casa" class="inp-team"
+                     list="squadre-datalist"
+                     onblur="onTeamBlur(this,'adm-home-id-${i}')">
+              <input type="hidden" id="adm-home-id-${i}">
+              <span style="color:var(--text3)">vs</span>
+              <input type="text" id="adm-away-${i}" placeholder="Ospite" class="inp-team"
+                     list="squadre-datalist"
+                     onblur="onTeamBlur(this,'adm-away-id-${i}')">
+              <input type="hidden" id="adm-away-id-${i}">
+              <input type="text" id="adm-comp-${i}" placeholder="Competizione" class="inp-comp">
+              <input type="datetime-local" id="adm-kick-${i}" class="inp-kick" style="color-scheme:dark">
+            </div>`).join('')}
+        </div>
+
+        <div class="form-group" style="margin-top:.75rem">
+          <label>🔥 Partita Bonus (3 punti per tutti)</label>
+          <select id="adm-bonus">
+            <option value="">— seleziona —</option>
+            ${Array.from({length:10},(_,i)=>`<option value="m${i}">Partita ${i+1}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="admin-actions">
+          <button class="btn-primary" onclick="createSchedina()">
+            <span class="material-icons-round">publish</span> Pubblica Schedina
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Risultati schedine aperte (chiuse di default) -->
     ${openScheds.length ? openScheds.map(s => `
       <div class="admin-section">
-        <h3>⚽ Risultati — Giornata ${s.round}</h3>
-        ${buildResultForm(s.id)}
+        <div class="admin-section-header" onclick="toggleAdminSection('res-${s.id}')">
+          <h3>⚽ Risultati — Giornata ${s.round}</h3>
+          <span class="admin-toggle-icon material-icons-round" id="adm-icon-res-${s.id}">expand_more</span>
+        </div>
+        <div class="admin-section-body closed" id="adm-body-res-${s.id}">
+          ${buildResultForm(s.id)}
+        </div>
       </div>`).join('') : ''}
 
-    <!-- Storico -->
+    <!-- Storico (chiuso di default) -->
     <div class="admin-section">
-      <h3>📊 Storico Schedine</h3>
-      ${S.schList.length ? `
-        <div class="result-form">
-          ${S.schList.map(s => `
-            <div class="sch-history-row">
-              <span>G${s.round}</span>
-              <span class="sch-status ${s.status}">${statusLabel(s.status)}</span>
-              <span style="flex:1;color:var(--text3);font-size:.8rem">${fmtDateFull(s.deadline)}</span>
-              <button class="btn-sm" onclick="selectSchedina('${s.id}');showTab('schedina')">Vedi</button>
-            </div>`).join('')}
-        </div>` : '<p class="admin-info">Nessuna schedina ancora</p>'}
+      <div class="admin-section-header" onclick="toggleAdminSection('storico')">
+        <h3>📊 Storico Schedine</h3>
+        <span class="admin-toggle-icon material-icons-round" id="adm-icon-storico">expand_more</span>
+      </div>
+      <div class="admin-section-body closed" id="adm-body-storico">
+        ${S.schList.length ? `
+          <div class="result-form">
+            ${S.schList.map(s => `
+              <div class="sch-history-row">
+                <span>G${s.round}</span>
+                <span class="sch-status ${s.status}">${statusLabel(s.status)}</span>
+                <span style="flex:1;color:var(--text3);font-size:.8rem">${fmtDateFull(s.deadline)}</span>
+                <button class="btn-sm" onclick="selectSchedina('${s.id}');showTab('schedina')">Vedi</button>
+              </div>`).join('')}
+          </div>` : '<p class="admin-info">Nessuna schedina ancora</p>'}
+      </div>
     </div>`;
 }
 
@@ -1337,16 +1734,34 @@ function buildResultForm(schId) {
   return `<div class="result-form">
     ${(sch.info?.matches || []).map(m => {
       const r = res[m.id];
+      // Giocatori disponibili per questo match
+      const homeGioc = Object.entries(S.database.giocatori || {})
+        .filter(([, g]) => m.homeId && g.squadraId === m.homeId);
+      const awayGioc = Object.entries(S.database.giocatori || {})
+        .filter(([, g]) => m.awayId && g.squadraId === m.awayId);
+      const allGioc  = [...homeGioc, ...awayGioc];
+      const savedScorers = r?.scorers || [];
       return `
-        <div class="result-row">
-          <span class="res-teams">${m.home} vs ${m.away}</span>
-          <div class="res-inputs">
-            <input type="number" id="rh-${schId}-${m.id}" value="${r?.homeGoals ?? ''}"
-                   min="0" max="20" class="inp-score" placeholder="0">
-            <span style="color:var(--text3)">—</span>
-            <input type="number" id="ra-${schId}-${m.id}" value="${r?.awayGoals ?? ''}"
-                   min="0" max="20" class="inp-score" placeholder="0">
+        <div class="result-row" style="flex-direction:column;align-items:flex-start;gap:.3rem">
+          <div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:.5rem">
+            <span class="res-teams">${esc(m.home)} vs ${esc(m.away)}</span>
+            <div class="res-inputs">
+              <input type="number" id="rh-${schId}-${m.id}" value="${r?.homeGoals ?? ''}"
+                     min="0" max="20" class="inp-score" placeholder="0">
+              <span style="color:var(--text3)">—</span>
+              <input type="number" id="ra-${schId}-${m.id}" value="${r?.awayGoals ?? ''}"
+                     min="0" max="20" class="inp-score" placeholder="0">
+            </div>
           </div>
+          ${allGioc.length > 0 ? `
+          <div class="scorers-row">
+            <label>Marcatori:</label>
+            <select id="sc-${schId}-${m.id}" multiple class="inp-scorers">
+              ${allGioc.map(([id, g]) =>
+                `<option value="${esc(id)}" ${savedScorers.includes(id) ? 'selected' : ''}>${esc(g.nome)}</option>`
+              ).join('')}
+            </select>
+          </div>` : ''}
         </div>`;
     }).join('')}
     <div class="admin-actions">
@@ -1358,6 +1773,67 @@ function buildResultForm(schId) {
       </button>
     </div>
   </div>`;
+}
+
+/* ═══════════════════════════════════════════════════════
+   UPLOAD DATABASE CSV
+═══════════════════════════════════════════════════════ */
+function toSlug(str) {
+  return (str || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+}
+
+async function uploadDatabase() {
+  const input = document.getElementById('db-csv-input');
+  if (!input?.files?.length) return toast('Seleziona un file CSV', 'err');
+  const file = input.files[0];
+
+  const text = await file.text();
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return toast('File CSV vuoto', 'err');
+
+  // Salta header
+  const rows = lines.slice(1);
+  const squadreMap = {};
+  const gioMap     = {};
+
+  for (const line of rows) {
+    const parts = line.split(',');
+    const competizione = (parts[0] || '').trim();
+    const squadraNome  = (parts[1] || '').trim();
+    const giocNome     = (parts[2] || '').trim();
+
+    if (!squadraNome) continue;
+
+    const sqId = toSlug(squadraNome);
+    if (!squadreMap[sqId]) {
+      squadreMap[sqId] = { nome: squadraNome, competizione };
+    }
+
+    if (giocNome) {
+      const gioId = toSlug(giocNome) + '_' + sqId;
+      if (!gioMap[gioId]) {
+        gioMap[gioId] = { nome: giocNome, squadraId: sqId, squadraNome };
+      }
+    }
+  }
+
+  const nSq  = Object.keys(squadreMap).length;
+  const nGio = Object.keys(gioMap).length;
+
+  if (!nSq) return toast('Nessuna squadra trovata nel CSV', 'err');
+
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/database`).set({
+      squadre   : squadreMap,
+      giocatori : gioMap
+    });
+    toast(`✅ ${nSq} squadre, ${nGio} giocatori caricati`, 'ok', 5000);
+  } catch(e) {
+    toast('Errore upload: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -1395,7 +1871,6 @@ function buildRoundRobin(ids) {
       if (h !== 'BYE' && a !== 'BYE') matches.push({ home: h, away: a });
     }
     firstLeg.push({ round: r+1, matches });
-    // Ruota tenendo fisso indice 0
     players.splice(1, 0, players.pop());
   }
 
@@ -1421,14 +1896,17 @@ async function createSchedina() {
 
   const matches = [];
   for (let i = 0; i < 10; i++) {
-    const home = (document.getElementById(`adm-home-${i}`)?.value || '').trim();
-    const away = (document.getElementById(`adm-away-${i}`)?.value || '').trim();
-    const comp = (document.getElementById(`adm-comp-${i}`)?.value || '').trim();
+    const home   = (document.getElementById(`adm-home-${i}`)?.value || '').trim();
+    const away   = (document.getElementById(`adm-away-${i}`)?.value || '').trim();
+    const comp   = (document.getElementById(`adm-comp-${i}`)?.value || '').trim();
+    const homeId = (document.getElementById(`adm-home-id-${i}`)?.value || '').trim() || null;
+    const awayId = (document.getElementById(`adm-away-id-${i}`)?.value || '').trim() || null;
     const kickStr = document.getElementById(`adm-kick-${i}`)?.value;
     if (!home || !away) return toast(`Partita ${i+1}: inserisci casa e ospite`, 'err');
     matches.push({
       id: `m${i}`,
       home, away,
+      homeId, awayId,
       competition: comp || '',
       kickoff: kickStr ? new Date(kickStr).getTime() : null
     });
@@ -1454,6 +1932,7 @@ async function createSchedina() {
 }
 
 async function saveResults(schId) {
+  if (!S.user?.legaId) return;
   const sch = S.schedine[schId];
   if (!sch) return;
 
@@ -1464,12 +1943,20 @@ async function saveResults(schId) {
     if (!hEl || !aEl) continue;
     const h = parseInt(hEl.value);
     const a = parseInt(aEl.value);
-    if (isNaN(h) || isNaN(a)) continue;
+    if (isNaN(h) || isNaN(a)) { toast(`Punteggio mancante: ${m.home} vs ${m.away}`, 'err'); loading(false); return; }
+
+    // Raccoglie marcatori
+    const scorerSel = document.getElementById(`sc-${schId}-${m.id}`);
+    const scorers   = scorerSel
+      ? Array.from(scorerSel.selectedOptions).map(o => o.value)
+      : [];
+
     risultati[m.id] = {
       homeGoals: h, awayGoals: a,
       result: h > a ? '1' : h < a ? '2' : 'X',
       gg: h > 0 && a > 0,
-      totalGoals: h + a
+      totalGoals: h + a,
+      scorers
     };
   }
 
@@ -1496,8 +1983,9 @@ async function copyLegaId() {
 /* ═══════════════════════════════════════════════════════
    UTILITIES
 ═══════════════════════════════════════════════════════ */
-function predLabel(type) {
-  const map = { '1':'1','X':'X','2':'2','GG':'GG','NG':'NG','U':'U2.5','O':'O2.5','1X':'1X','X2':'X2','12':'12' };
+function predLabel(type, thr) {
+  const t = thr || 2.5;
+  const map = { '1':'1','X':'X','2':'2','GG':'GG','NG':'NG','U':`U${t}`,'O':`O${t}`,'1X':'1X','X2':'X2','12':'12' };
   return (type && map[type]) || type || '—';
 }
 
@@ -1526,8 +2014,8 @@ function fmtDateShort(ts) {
 }
 
 function fmtDateFull(ts) {
-  if (!ts) return '—';
-  return new Date(ts).toLocaleString('it-IT', {
+  if (!ts || isNaN(Number(ts))) return '—';
+  return new Date(Number(ts)).toLocaleString('it-IT', {
     day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
   });
 }
@@ -1539,9 +2027,21 @@ function emptyState(icon, text) {
   </div>`;
 }
 
+function esc(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
 function v(id) { return (document.getElementById(id)?.value || '').trim(); }
 
-function toast(msg, type = 'info', duration = 3500) {
+function toast(msg, type, duration) {
+  if (type === undefined) type = 'info';
+  if (duration === undefined) duration = 3500;
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.className = `toast show ${type}`;
