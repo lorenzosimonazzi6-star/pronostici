@@ -326,6 +326,13 @@ async function searchLeghe(query) {
     return;
   }
 
+  // Un solo risultato: selezione automatica
+  if (matches.length === 1) {
+    resultsEl.innerHTML = '';
+    selectLega(matches[0].id, matches[0].nome);
+    return;
+  }
+
   resultsEl.innerHTML = matches.map(l => `
     <button class="btn-lega-item" onclick="selectLega('${l.id}', '${l.nome.replace(/'/g,"\\'")}')">
       <span class="material-icons-round">groups</span>
