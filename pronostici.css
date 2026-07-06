@@ -144,6 +144,27 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .btn-lega-nome { flex: 1; text-align: left; }
 .btn-lega-arrow { color: var(--text3) !important; }
 
+.search-hint {
+  font-size: 0.85rem;
+  color: var(--text3);
+  text-align: center;
+  padding: 0.5rem 0;
+}
+
+.join-selected-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  background: color-mix(in srgb, var(--ok) 10%, var(--bg3));
+  border: 1px solid var(--ok);
+  border-radius: var(--radius-sm);
+  color: var(--ok);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.join-selected-banner .material-icons-round { font-size: 1.1rem; }
+
 .lega-mie-sep {
   display: flex;
   align-items: center;

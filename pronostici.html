@@ -89,14 +89,23 @@
 
       <div id="lega-join-form">
         <div class="form-group">
-          <label>ID Lega</label>
-          <input type="text" id="join-lega-id" placeholder="Inserisci l'ID della lega">
+          <label>Nome Lega</label>
+          <input type="text" id="join-lega-name" placeholder="Cerca per nome..." autocomplete="off"
+                 oninput="onJoinNameInput(this.value)">
         </div>
-        <div class="form-group">
-          <label>Password (se richiesta)</label>
-          <input type="password" id="join-password" placeholder="Lascia vuoto se non richiesta">
+        <div id="join-search-results"></div>
+
+        <div id="join-pwd-section" style="display:none">
+          <div class="join-selected-banner">
+            <span class="material-icons-round">check_circle</span>
+            <span id="join-selected-name"></span>
+          </div>
+          <div class="form-group" style="margin-top:.75rem">
+            <label id="join-pwd-label">Password</label>
+            <input type="password" id="join-password" placeholder="Inserisci la password">
+          </div>
+          <button class="btn-primary btn-full" onclick="joinLega()">Entra nella Lega</button>
         </div>
-        <button class="btn-primary btn-full" onclick="joinLega()">Entra nella Lega</button>
       </div>
 
       <div id="lega-create-form" style="display:none">

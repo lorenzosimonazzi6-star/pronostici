@@ -278,10 +278,13 @@ async function createLega() {
       partecipanti: { [uid]: { nome: S.user.nome, joinedAt: Date.now() } }
     });
 
-    await db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true);
+    await Promise.all([
+      db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true),
+      db.ref(`pronostici/legheNomi/${legaId}`).set(legaNom)
+    ]);
     S.user.legaId = legaId;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
-    toast(`Lega creata! ID: ${legaId}`, 'ok', 6000);
+    toast(`Lega "${legaNom}" creata!`, 'ok', 5000);
     loadLega(legaId);
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
@@ -290,14 +293,69 @@ async function createLega() {
   }
 }
 
+let _joinLegaId   = null;
+let _searchTimer  = null;
+
+function onJoinNameInput(val) {
+  clearTimeout(_searchTimer);
+  const q = val.trim();
+  if (q.length < 2) {
+    document.getElementById('join-search-results').innerHTML = '';
+    document.getElementById('join-pwd-section').style.display = 'none';
+    _joinLegaId = null;
+    return;
+  }
+  _searchTimer = setTimeout(() => searchLeghe(q), 350);
+}
+
+async function searchLeghe(query) {
+  const resultsEl = document.getElementById('join-search-results');
+  resultsEl.innerHTML = '<p class="search-hint">Ricerca...</p>';
+
+  const snap = await db.ref('pronostici/legheNomi').once('value');
+  if (!snap.exists()) { resultsEl.innerHTML = '<p class="search-hint">Nessuna lega trovata</p>'; return; }
+
+  const q = query.toLowerCase();
+  const matches = [];
+  snap.forEach(child => {
+    if (child.val().toLowerCase().includes(q)) matches.push({ id: child.key, nome: child.val() });
+  });
+
+  if (matches.length === 0) {
+    resultsEl.innerHTML = '<p class="search-hint">Nessuna lega trovata</p>';
+    return;
+  }
+
+  resultsEl.innerHTML = matches.map(l => `
+    <button class="btn-lega-item" onclick="selectLega('${l.id}', '${l.nome.replace(/'/g,"\\'")}')">
+      <span class="material-icons-round">groups</span>
+      <span class="btn-lega-nome">${l.nome}</span>
+      <span class="material-icons-round btn-lega-arrow">chevron_right</span>
+    </button>
+  `).join('');
+
+  document.getElementById('join-pwd-section').style.display = 'none';
+  _joinLegaId = null;
+}
+
+async function selectLega(legaId, legaNome) {
+  _joinLegaId = legaId;
+  const snap = await db.ref(`pronostici/leghe/${legaId}/info`).once('value');
+  const info = snap.val() || {};
+  const pwdSection = document.getElementById('join-pwd-section');
+  document.getElementById('join-selected-name').textContent = legaNome;
+  document.getElementById('join-password').value = '';
+  document.getElementById('join-pwd-label').textContent = info.pwdHash ? 'Password richiesta' : 'Password (non richiesta)';
+  pwdSection.style.display = '';
+}
+
 async function joinLega() {
-  const legaId = v('join-lega-id');
-  const pwd    = document.getElementById('join-password').value;
-  if (!legaId) return toast('Inserisci l\'ID della lega', 'err');
+  if (!_joinLegaId) return toast('Seleziona prima una lega dalla lista', 'err');
+  const pwd = document.getElementById('join-password').value;
 
   loading(true);
   try {
-    const snap = await db.ref(`pronostici/leghe/${legaId}/info`).once('value');
+    const snap = await db.ref(`pronostici/leghe/${_joinLegaId}/info`).once('value');
     if (!snap.exists()) return toast('Lega non trovata', 'err');
 
     const info = snap.val();
@@ -306,17 +364,17 @@ async function joinLega() {
       if (h !== info.pwdHash) { loading(false); return toast('Password errata', 'err'); }
     }
 
-    const meSnap = await db.ref(`pronostici/leghe/${legaId}/partecipanti/${uid}`).once('value');
+    const meSnap = await db.ref(`pronostici/leghe/${_joinLegaId}/partecipanti/${uid}`).once('value');
     if (!meSnap.exists()) {
-      await db.ref(`pronostici/leghe/${legaId}/partecipanti/${uid}`).set({
+      await db.ref(`pronostici/leghe/${_joinLegaId}/partecipanti/${uid}`).set({
         nome: S.user.nome, joinedAt: Date.now()
       });
     }
 
-    await db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true);
-    S.user.legaId = legaId;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
-    loadLega(legaId);
+    await db.ref(`pronostici/users/${uid}/leghe/${_joinLegaId}`).set(true);
+    S.user.legaId = _joinLegaId;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId: _joinLegaId }));
+    loadLega(_joinLegaId);
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
