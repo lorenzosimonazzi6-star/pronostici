@@ -23,3 +23,8 @@
   to   = "https://amicideipronostici.it/:splat"
   status = 301
   force  = true
+
+[[redirects]]
+  from = "/"
+  to   = "/pronostici.html"
+  status = 200
