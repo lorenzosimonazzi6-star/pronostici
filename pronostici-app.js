@@ -473,9 +473,11 @@ function exitLega() {
 /* ═══════════════════════════════════════════════════════
    GLOBAL — Superadmin & Database giocatori condiviso
 ═══════════════════════════════════════════════════════ */
-function updateAdminTabVisibility() {
+function updateTabsVisibility() {
   const adminTab = document.querySelector('.admin-tab');
-  if (adminTab) adminTab.style.display = (S.isAdmin || S.isSuperadmin) ? '' : 'none';
+  if (adminTab) adminTab.style.display = S.isAdmin ? '' : 'none';
+  const superTab = document.querySelector('.superadmin-tab');
+  if (superTab) superTab.style.display = S.isSuperadmin ? '' : 'none';
 }
 
 function attachGlobalListeners() {
@@ -487,9 +489,10 @@ function attachGlobalListeners() {
   onG('pronostici/config/superadminUid', snap => {
     S.superadminUid = snap.val() || null;
     S.isSuperadmin  = !!uid && S.superadminUid === uid;
-    updateAdminTabVisibility();
-    if (S.tab === 'admin')   renderAdmin();
-    if (S.tab === 'profilo') renderProfilo();
+    updateTabsVisibility();
+    if (S.tab === 'admin')      renderAdmin();
+    if (S.tab === 'superadmin') renderSuperadmin();
+    if (S.tab === 'profilo')    renderProfilo();
   });
 
   // Database giocatori GLOBALE, condiviso da tutte le leghe
@@ -497,9 +500,10 @@ function attachGlobalListeners() {
     const raw = snap.val() || {};
     S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
     updateSquadreDatelist();
-    if (S.tab === 'admin')    renderAdmin();
-    if (S.tab === 'profilo')  renderProfilo();
-    if (S.tab === 'schedina') renderSchedina();
+    if (S.tab === 'admin')      renderAdmin();
+    if (S.tab === 'superadmin') renderSuperadmin();
+    if (S.tab === 'profilo')    renderProfilo();
+    if (S.tab === 'schedina')   renderSchedina();
   });
 }
 
@@ -518,7 +522,7 @@ async function promptSuperadminAccess() {
   try {
     await db.ref('pronostici/config/superadminUid').set(uid);
     toast('Accesso superadmin attivato!', 'ok', 4000);
-    showTab('admin');
+    showTab('superadmin');
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
@@ -556,7 +560,7 @@ function loadLega(legaId) {
     S.isAdmin  = S.legaInfo.adminUid === uid;
     document.getElementById('nav-lega-name').textContent = S.legaInfo.nome || 'Lega';
     document.getElementById('nav-user-name').textContent  = S.user.nome;
-    updateAdminTabVisibility();
+    updateTabsVisibility();
     if (S.tab === 'admin') renderAdmin();
   });
 
@@ -679,6 +683,7 @@ function showTab(tab) {
   if (tab === 'classifica') renderClassifica();
   if (tab === 'calendario') renderCalendario(curCalView());
   if (tab === 'admin')      renderAdmin();
+  if (tab === 'superadmin') renderSuperadmin();
   if (tab === 'profilo')    renderProfilo();
 }
 
@@ -1812,10 +1817,42 @@ function toggleAdminSection(id) {
   if (icon) icon.classList.toggle('open', !isOpen);
 }
 
+/* ═══════════════════════════════════════════════════════
+   RENDER SUPERADMIN — Database globale giocatori
+═══════════════════════════════════════════════════════ */
+function renderSuperadmin() {
+  const el = document.getElementById('superadmin-content');
+  if (!el) return;
+  if (!S.isSuperadmin) { el.innerHTML = '<p style="color:var(--danger);padding:1rem">Accesso negato</p>'; return; }
+
+  const nSquadre   = Object.keys(S.database.squadre).length;
+  const nGiocatori = Object.keys(S.database.giocatori).length;
+
+  el.innerHTML = `
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('gdb')">
+        <h3>🌐 Database Globale Giocatori</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-gdb">expand_more</span>
+      </div>
+      <div class="admin-section-body" id="adm-body-gdb">
+        <p class="admin-hint">Carica un CSV con colonne: Competizione, Squadra, Giocatore (le colonne extra vengono ignorate). Vale per <strong>tutte</strong> le leghe del sito.</p>
+        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
+          <input type="file" id="db-csv-input" accept=".csv" style="color:var(--text2);font-size:.85rem">
+          <button class="btn-secondary" onclick="uploadDatabase()">
+            <span class="material-icons-round">upload</span> Carica CSV globale
+          </button>
+        </div>
+        ${nSquadre > 0
+          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori (database globale)</p>`
+          : `<p class="admin-hint">Nessun database globale ancora caricato</p>`}
+      </div>
+    </div>`;
+}
+
 function renderAdmin() {
   const el = document.getElementById('admin-content');
   if (!el) return;
-  if (!S.isAdmin && !S.isSuperadmin) { el.innerHTML = '<p style="color:var(--danger);padding:1rem">Accesso negato</p>'; return; }
+  if (!S.isAdmin) { el.innerHTML = '<p style="color:var(--danger);padding:1rem">Accesso negato</p>'; return; }
 
   const nParti     = Object.keys(S.parti).length;
   const hasCalendar = S.calendario.length > 0;
@@ -1829,29 +1866,9 @@ function renderAdmin() {
     ? [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))]
     : [];
 
-  const dbSection = S.isSuperadmin
-    ? `
-    <!-- Database GLOBALE giocatori (Superadmin) -->
-    <div class="admin-section">
-      <div class="admin-section-header" onclick="toggleAdminSection('db')">
-        <h3>🌐 Database Globale — Superadmin</h3>
-        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-db">expand_more</span>
-      </div>
-      <div class="admin-section-body" id="adm-body-db">
-        <p class="admin-hint">Carica un CSV con colonne: Competizione, Squadra, Giocatore (le colonne extra vengono ignorate). Vale per <strong>tutte</strong> le leghe.</p>
-        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
-          <input type="file" id="db-csv-input" accept=".csv" style="color:var(--text2);font-size:.85rem">
-          <button class="btn-secondary" onclick="uploadDatabase()">
-            <span class="material-icons-round">upload</span> Carica CSV globale
-          </button>
-        </div>
-        ${nSquadre > 0
-          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori (database globale)</p>`
-          : `<p class="admin-hint">Nessun database globale ancora caricato</p>`}
-      </div>
-    </div>`
-    : `
-    <!-- Database giocatori (sola lettura per l'admin di lega) -->
+  // Nel tab Admin di lega il database è in sola lettura: l'upload è nel tab Superadmin.
+  const dbSection = `
+    <!-- Database giocatori (stato, sola lettura) -->
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('db')">
         <h3>🗃️ Database Giocatori</h3>
