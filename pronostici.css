@@ -3,6 +3,38 @@
    Palette identica a Fantasy Arena (fantamondiale_v6)
 ═══════════════════════════════════════════════════ */
 
+/* ── SUPERADMIN OVERLAY (nascosto, apertura via Ctrl+Shift+S) ── */
+.sa-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(6, 10, 20, .88);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
+}
+.sa-panel {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  width: 100%;
+  max-width: 640px;
+  margin-top: 2.5rem;
+  padding: 1rem 1rem 1.5rem;
+}
+.sa-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.sa-panel-header h2 {
+  font-size: 1.25rem;
+  color: var(--accent);
+}
+
 :root {
   --bg:        #0a0e1a;
   --bg2:       #101627;

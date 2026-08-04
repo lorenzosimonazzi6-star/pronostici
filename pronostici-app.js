@@ -78,6 +78,7 @@ let _booting       = false;   // guard contro double-boot
 let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
 let _globalListeners = [];    // listener globali (superadmin + database globale)
 let _globalAttached  = false;
+let _sceltaTimer     = null;  // interval del countdown scelta stagionale
 
 /* ═══════════════════════════════════════════════════════
    INIT FIREBASE
@@ -95,6 +96,8 @@ auth.onAuthStateChanged(user => {
     _globalListeners.forEach(r => r.off());
     _globalListeners = [];
     _globalAttached = false;
+    S.isSuperadmin = false; S.superadminUid = null;
+    closeSuperadminOverlay();
     showAuthScreen();
   }
 });
@@ -476,8 +479,24 @@ function exitLega() {
 function updateTabsVisibility() {
   const adminTab = document.querySelector('.admin-tab');
   if (adminTab) adminTab.style.display = S.isAdmin ? '' : 'none';
-  const superTab = document.querySelector('.superadmin-tab');
-  if (superTab) superTab.style.display = S.isSuperadmin ? '' : 'none';
+  // Il superadmin NON è un tab: si apre come overlay separato via Ctrl+Shift+S.
+}
+
+function superadminOverlayOpen() {
+  const ov = document.getElementById('superadmin-overlay');
+  return !!ov && ov.style.display !== 'none';
+}
+
+function openSuperadminOverlay() {
+  const ov = document.getElementById('superadmin-overlay');
+  if (!ov) return;
+  ov.style.display = '';
+  renderSuperadmin();
+}
+
+function closeSuperadminOverlay() {
+  const ov = document.getElementById('superadmin-overlay');
+  if (ov) ov.style.display = 'none';
 }
 
 function attachGlobalListeners() {
@@ -490,9 +509,9 @@ function attachGlobalListeners() {
     S.superadminUid = snap.val() || null;
     S.isSuperadmin  = !!uid && S.superadminUid === uid;
     updateTabsVisibility();
-    if (S.tab === 'admin')      renderAdmin();
-    if (S.tab === 'superadmin') renderSuperadmin();
-    if (S.tab === 'profilo')    renderProfilo();
+    if (S.tab === 'admin')       renderAdmin();
+    if (superadminOverlayOpen()) renderSuperadmin();
+    if (S.tab === 'profilo')     renderProfilo();
   });
 
   // Database giocatori GLOBALE, condiviso da tutte le leghe
@@ -500,29 +519,35 @@ function attachGlobalListeners() {
     const raw = snap.val() || {};
     S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
     updateSquadreDatelist();
-    if (S.tab === 'admin')      renderAdmin();
-    if (S.tab === 'superadmin') renderSuperadmin();
-    if (S.tab === 'profilo')    renderProfilo();
-    if (S.tab === 'schedina')   renderSchedina();
+    if (S.tab === 'admin')       renderAdmin();
+    if (superadminOverlayOpen()) renderSuperadmin();
+    if (S.tab === 'profilo')     renderProfilo();
+    if (S.tab === 'schedina')    renderSchedina();
   });
 }
 
 // Accesso superadmin nascosto: attivato da Ctrl+Shift+S, protetto da password.
+// Apre un'interfaccia a parte (overlay), NON un tab visibile.
 async function promptSuperadminAccess() {
   const pwd = prompt('Password superadmin:');
   if (pwd == null) return;                 // annullato
   const h = await sha256(pwd);
   if (h !== SUPERADMIN_PWD_HASH) return toast('Password errata', 'err');
 
-  if (S.isSuperadmin) return toast('Sei già il superadmin', 'ok');
+  // Già superadmin: apri direttamente l'overlay
+  if (S.isSuperadmin) { openSuperadminOverlay(); return; }
+
   if (S.superadminUid && S.superadminUid !== uid)
     return toast('Superadmin già assegnato a un altro account', 'err', 5000);
 
+  // Primo accesso: reclama il ruolo, poi apri l'overlay
   loading(true);
   try {
     await db.ref('pronostici/config/superadminUid').set(uid);
+    S.superadminUid = uid;                  // set ottimistico (il listener conferma)
+    S.isSuperadmin  = true;
     toast('Accesso superadmin attivato!', 'ok', 4000);
-    showTab('superadmin');
+    openSuperadminOverlay();
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
@@ -673,6 +698,7 @@ function onTeamBlur(inputEl, hiddenId) {
    NAVIGAZIONE TAB
 ═══════════════════════════════════════════════════════ */
 function showTab(tab) {
+  if (tab !== 'profilo' && _sceltaTimer) { clearInterval(_sceltaTimer); _sceltaTimer = null; }
   S.tab = tab;
   document.querySelectorAll('.tab-btn').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === tab));
@@ -683,7 +709,6 @@ function showTab(tab) {
   if (tab === 'classifica') renderClassifica();
   if (tab === 'calendario') renderCalendario(curCalView());
   if (tab === 'admin')      renderAdmin();
-  if (tab === 'superadmin') renderSuperadmin();
   if (tab === 'profilo')    renderProfilo();
 }
 
@@ -923,30 +948,66 @@ function renderSchedina() {
 /* ═══════════════════════════════════════════════════════
    SCELTA STAGIONALE BANNER (compatto, schedina)
 ═══════════════════════════════════════════════════════ */
-// Il gioco è "iniziato" appena viene pubblicata la prima schedina della lega.
-// Da quel momento la scelta stagionale non è più modificabile.
-function giocoIniziato() {
-  return S.schList.length > 0;
+// Deadline (opzionale) entro cui è possibile impostare/cambiare la scelta stagionale.
+// Impostata dall'admin di lega. Se non impostata, la scelta resta sempre aperta.
+function sceltaDeadlineTs() {
+  return S.legaInfo?.sceltaDeadline || null;
+}
+function sceltaScaduta() {
+  const d = sceltaDeadlineTs();
+  return !!d && Date.now() > d;
+}
+function fmtCountdown(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const g = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600),
+        m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  return (g > 0 ? `${g}g ` : '') + `${p(h)}:${p(m)}:${p(sec)}`;
+}
+function startSceltaCountdown(deadline) {
+  clearInterval(_sceltaTimer);
+  _sceltaTimer = null;
+  if (!deadline) return;
+  const tick = () => {
+    const el = document.getElementById('scelta-countdown');
+    if (!el) { clearInterval(_sceltaTimer); _sceltaTimer = null; return; }
+    const ms = deadline - Date.now();
+    if (ms <= 0) {
+      clearInterval(_sceltaTimer); _sceltaTimer = null;
+      renderProfilo();               // ri-render → blocca la scelta
+      return;
+    }
+    el.textContent = fmtCountdown(ms);
+  };
+  tick();
+  _sceltaTimer = setInterval(tick, 1000);
+}
+// Converte un timestamp ms nel valore per <input type="datetime-local">
+function toLocalDatetimeValue(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 function renderSceltaBanner() {
   const hasDB = Object.keys(S.database.squadre).length > 0;
   if (!hasDB) return '';
-  const iniziato = giocoIniziato();
+  const scaduta = sceltaScaduta();
   if (S.miaScelta) {
     return `<div class="scelta-banner">
       <h3>🏟️ La tua scelta stagionale</h3>
       <div class="scelta-chosen">
         <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
         <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
-        ${iniziato ? '' : `<button class="btn-sm" onclick="showTab('profilo')">Modifica</button>`}
+        ${scaduta ? '' : `<button class="btn-sm" onclick="showTab('profilo')">Modifica</button>`}
       </div>
     </div>`;
   }
-  if (iniziato) {
+  if (scaduta) {
     return `<div class="scelta-banner scelta-banner-cta">
       <span class="material-icons-round" style="color:var(--text3)">lock</span>
-      <span>Nessuna scelta stagionale impostata prima dell'inizio del gioco.</span>
+      <span>Deadline scelta stagionale scaduta.</span>
     </div>`;
   }
   return `<div class="scelta-banner scelta-banner-cta">
@@ -962,6 +1023,7 @@ function renderSceltaBanner() {
 function renderProfilo() {
   const el = document.getElementById('profilo-content');
   if (!el) return;
+  clearInterval(_sceltaTimer); _sceltaTimer = null;   // reset countdown ad ogni render
 
   const hasDB = Object.keys(S.database.squadre).length > 0;
   const competizioni = hasDB
@@ -990,26 +1052,37 @@ function renderProfilo() {
     return;
   }
 
+  const deadline = sceltaDeadlineTs();
+  const scaduta  = sceltaScaduta();
+  const countdownBanner = (deadline && !scaduta)
+    ? `<div class="scelta-banner scelta-banner-cta" style="border-color:var(--accent);margin-bottom:.75rem">
+         <span class="material-icons-round" style="color:var(--accent)">timer</span>
+         <span>Tempo per la scelta: <strong id="scelta-countdown">—</strong> · scade il ${fmtDateFull(deadline)}. Modificabile fino ad allora.</span>
+       </div>`
+    : '';
+
   if (S.miaScelta) {
     html += `<div class="scelta-banner">
       <h3>🏟️ La tua scelta stagionale</h3>
+      ${countdownBanner}
       <div class="scelta-chosen">
         <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
         <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
       </div>
-      ${giocoIniziato()
-        ? `<p class="admin-hint" style="margin-top:.75rem"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">lock</span> Il gioco è iniziato: la scelta non è più modificabile.</p>`
+      ${scaduta
+        ? `<p class="admin-hint" style="margin-top:.75rem"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">lock</span> Deadline scaduta: la scelta non è più modificabile.</p>`
         : `<button class="btn-sm" style="margin-top:.75rem" onclick="S.miaScelta=null;renderProfilo()">Cambia scelta</button>`}
     </div>`;
     el.innerHTML = html;
+    startSceltaCountdown(scaduta ? null : deadline);
     return;
   }
 
-  if (giocoIniziato()) {
+  if (scaduta) {
     html += `<div class="scelta-banner">
       <p style="color:var(--text2);text-align:center">
         <span class="material-icons-round" style="font-size:1.1rem;vertical-align:middle">lock</span>
-        Il gioco è già iniziato. La scelta stagionale andava impostata prima della prima schedina e non è più disponibile.
+        Deadline scaduta: non hai impostato la scelta stagionale in tempo e non è più disponibile.
       </p>
     </div>`;
     el.innerHTML = html;
@@ -1018,6 +1091,7 @@ function renderProfilo() {
 
   html += `<div class="scelta-banner">
     <h3>🏟️ Scegli la tua squadra e giocatore stagionali</h3>
+    ${countdownBanner}
     <div class="form-group" style="margin-bottom:.5rem">
       <label>Competizione</label>
       <select id="scelta-comp" onchange="onSceltaCompChange(this.value)" class="scelta-select">
@@ -1026,19 +1100,37 @@ function renderProfilo() {
       </select>
     </div>
     <div class="form-group" id="scelta-squadra-group" style="display:none;margin-bottom:.5rem">
-      <label>Squadra</label>
-      <select id="scelta-squadra" class="scelta-select">
+      <label>La tua squadra stagionale</label>
+      <select id="scelta-squadra" class="scelta-select" onchange="onSceltaSquadraChange()">
         <option value="">— Scegli squadra —</option>
       </select>
     </div>
-    <div class="form-group" style="margin-bottom:.5rem">
-      <label>Giocatore (da qualsiasi squadra)</label>
-      <select id="scelta-giocatore" class="scelta-select">
-        <option value="">— Scegli giocatore —</option>
-        ${Object.entries(S.database.giocatori || {}).map(([id, g]) =>
-          `<option value="${esc(id)}">${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`
-        ).join('')}
-      </select>
+    <div id="scelta-giocatore-block" style="display:none">
+      <p class="admin-hint" style="margin:.25rem 0">Il tuo giocatore — filtra per squadra e ruolo:</p>
+      <div class="form-row">
+        <div class="form-group" style="margin-bottom:.5rem">
+          <label>Squadra</label>
+          <select id="scelta-fsquadra" class="scelta-select" onchange="refreshSceltaGiocatori()">
+            <option value="">Tutte le squadre</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:.5rem">
+          <label>Ruolo</label>
+          <select id="scelta-fruolo" class="scelta-select" onchange="refreshSceltaGiocatori()">
+            <option value="">Tutti i ruoli</option>
+            <option>Portiere</option>
+            <option>Difensore</option>
+            <option>Centrocampista</option>
+            <option>Attaccante</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom:.5rem">
+        <label>Giocatore</label>
+        <select id="scelta-giocatore" class="scelta-select">
+          <option value="">— Scegli giocatore —</option>
+        </select>
+      </div>
     </div>
     <button class="btn-primary" onclick="salvaSceltaStagionale()">
       <span class="material-icons-round">save</span> Salva Scelta
@@ -1046,23 +1138,68 @@ function renderProfilo() {
   </div>`;
 
   el.innerHTML = html;
+  startSceltaCountdown(deadline);
 }
 
 function onSceltaCompChange(comp) {
-  const group = document.getElementById('scelta-squadra-group');
-  const sel   = document.getElementById('scelta-squadra');
+  const group  = document.getElementById('scelta-squadra-group');
+  const sel    = document.getElementById('scelta-squadra');
+  const gblock = document.getElementById('scelta-giocatore-block');
   if (!group || !sel) return;
-  if (!comp) { group.style.display = 'none'; return; }
+  if (!comp) {
+    group.style.display = 'none';
+    if (gblock) gblock.style.display = 'none';
+    return;
+  }
   group.style.display = '';
   const squadre = Object.entries(S.database.squadre)
-    .filter(([, s]) => s.competizione === comp);
-  sel.innerHTML = '<option value="">— Scegli squadra —</option>' +
-    squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+    .filter(([, s]) => s.competizione === comp)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+  const optsSquadre = squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+  sel.innerHTML = '<option value="">— Scegli squadra —</option>' + optsSquadre;
+  // Filtro squadra per il giocatore: "Tutte" + squadre della competizione
+  const fsq = document.getElementById('scelta-fsquadra');
+  if (fsq) fsq.innerHTML = '<option value="">Tutte le squadre</option>' + optsSquadre;
+  const fruolo = document.getElementById('scelta-fruolo');
+  if (fruolo) fruolo.value = '';
+  if (gblock) gblock.style.display = '';
+  refreshSceltaGiocatori();
+}
+
+// Quando scegli la tua squadra, il filtro-giocatori si posiziona su di essa (modificabile)
+function onSceltaSquadraChange() {
+  const yourTeam = document.getElementById('scelta-squadra')?.value || '';
+  const fsq = document.getElementById('scelta-fsquadra');
+  if (fsq) fsq.value = yourTeam;
+  refreshSceltaGiocatori();
+}
+
+// Ricostruisce la lista giocatori filtrata per competizione + squadra + ruolo
+function refreshSceltaGiocatori() {
+  const comp   = document.getElementById('scelta-comp')?.value || '';
+  const fsq    = document.getElementById('scelta-fsquadra')?.value || '';
+  const fruolo = document.getElementById('scelta-fruolo')?.value || '';
+  const sel    = document.getElementById('scelta-giocatore');
+  if (!sel) return;
+  const teamsInComp = new Set(
+    Object.entries(S.database.squadre)
+      .filter(([, s]) => s.competizione === comp)
+      .map(([id]) => id)
+  );
+  const giocatori = Object.entries(S.database.giocatori || {})
+    .filter(([, g]) => teamsInComp.has(g.squadraId))
+    .filter(([, g]) => !fsq || g.squadraId === fsq)
+    .filter(([, g]) => !fruolo || g.ruolo === fruolo)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+  sel.innerHTML = '<option value="">— Scegli giocatore —</option>' +
+    giocatori.map(([id, g]) =>
+      `<option value="${esc(id)}">${esc(g.nome)} — ${esc(g.squadraNome || '')}${g.ruolo ? ' (' + esc(g.ruolo) + ')' : ''}</option>`
+    ).join('');
 }
 
 async function salvaSceltaStagionale() {
   if (!S.user?.legaId) return;
-  if (giocoIniziato()) return toast('Il gioco è già iniziato — la scelta stagionale non è più modificabile', 'err', 5000);
+  if (sceltaScaduta()) return toast('Deadline scaduta — la scelta stagionale non è più modificabile', 'err', 5000);
   const squadraId   = document.getElementById('scelta-squadra')?.value;
   const giocatoreId = document.getElementById('scelta-giocatore')?.value;
   if (!squadraId)   return toast('Seleziona una squadra', 'err');
@@ -1084,6 +1221,38 @@ async function salvaSceltaStagionale() {
     };
     await db.ref(`pronostici/leghe/${S.user.legaId}/scelteStagionali/${uid}`).set(data);
     toast('Scelta salvata!', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+// ── Admin: deadline delle scelte stagionali ──
+async function saveSceltaDeadline() {
+  if (!S.isAdmin) return toast('Solo l\'admin di lega', 'err');
+  const v = document.getElementById('adm-scelta-deadline')?.value;
+  if (!v) return toast('Imposta una data e ora', 'err');
+  const ts = new Date(v).getTime();
+  if (isNaN(ts)) return toast('Data non valida', 'err');
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/info/sceltaDeadline`).set(ts);
+    toast('Deadline scelte salvata', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+async function clearSceltaDeadline() {
+  if (!S.isAdmin) return;
+  if (!confirm('Rimuovere la deadline? Le scelte stagionali torneranno sempre modificabili.')) return;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/info/sceltaDeadline`).remove();
+    toast('Deadline rimossa', 'ok');
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
@@ -1910,6 +2079,32 @@ function renderAdmin() {
       </div>
     </div>
 
+    <!-- Deadline scelte stagionali (chiusa di default) -->
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('scelta')">
+        <h3>🏟️ Deadline scelte stagionali</h3>
+        <span class="admin-toggle-icon material-icons-round" id="adm-icon-scelta">expand_more</span>
+      </div>
+      <div class="admin-section-body closed" id="adm-body-scelta">
+        <p class="admin-hint">Entro questa data i partecipanti possono impostare o cambiare la scelta stagionale (squadra + giocatore). Dopo la scadenza si blocca. Se vuota, la scelta resta sempre aperta.</p>
+        <div class="form-group">
+          <label>Deadline</label>
+          <input type="datetime-local" id="adm-scelta-deadline" style="color-scheme:dark" value="${toLocalDatetimeValue(S.legaInfo?.sceltaDeadline)}">
+        </div>
+        <div class="admin-actions">
+          <button class="btn-primary" onclick="saveSceltaDeadline()">
+            <span class="material-icons-round">save</span> Salva deadline
+          </button>
+          ${S.legaInfo?.sceltaDeadline ? `<button class="btn-danger" onclick="clearSceltaDeadline()">
+            <span class="material-icons-round" style="font-size:1rem;vertical-align:middle">delete</span> Rimuovi
+          </button>` : ''}
+        </div>
+        ${S.legaInfo?.sceltaDeadline
+          ? `<p class="ok-text">Deadline attuale: ${fmtDateFull(S.legaInfo.sceltaDeadline)}</p>`
+          : `<p class="admin-hint">Nessuna deadline impostata.</p>`}
+      </div>
+    </div>
+
     <!-- Crea Schedina (aperta) -->
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('crea')">
@@ -2098,6 +2293,7 @@ async function uploadDatabase() {
     const competizione = (parts[0] || '').trim();
     const squadraNome  = (parts[1] || '').trim();
     const giocNome     = (parts[2] || '').trim();
+    const ruolo        = (parts[3] || '').trim();
 
     if (!squadraNome) continue;
 
@@ -2109,7 +2305,7 @@ async function uploadDatabase() {
     if (giocNome) {
       const gioId = toSlug(giocNome) + '_' + sqId;
       if (!gioMap[gioId]) {
-        gioMap[gioId] = { nome: giocNome, squadraId: sqId, squadraNome };
+        gioMap[gioId] = { nome: giocNome, squadraId: sqId, squadraNome, ruolo };
       }
     }
   }

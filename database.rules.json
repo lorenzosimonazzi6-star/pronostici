@@ -82,7 +82,7 @@
 
           "scelteStagionali": {
             "$puid": {
-              ".write": "auth != null && $puid === auth.uid && !root.child('pronostici/leghe/' + $legaId + '/schedine').exists()"
+              ".write": "auth != null && $puid === auth.uid && (!root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').exists() || now < root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').val())"
             }
           },
 

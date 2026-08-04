@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=7">
+  <link rel="stylesheet" href="pronostici.css?v=9">
 </head>
 <body>
 
@@ -169,10 +169,6 @@
         <span class="material-icons-round">build</span>
         <span>Admin</span>
       </button>
-      <button class="tab-btn superadmin-tab" data-tab="superadmin" onclick="showTab('superadmin')" style="display:none">
-        <span class="material-icons-round">public</span>
-        <span>Superadmin</span>
-      </button>
       <button class="tab-btn" data-tab="profilo" onclick="showTab('profilo')">
         <span class="material-icons-round">person</span>
         <span>Profilo</span>
@@ -244,14 +240,6 @@
           <h2>Amministrazione</h2>
         </div>
         <div id="admin-content"></div>
-      </div>
-
-      <!-- ── SUPERADMIN ── -->
-      <div id="tab-superadmin" class="tab-panel">
-        <div class="panel-header">
-          <h2>Superadmin</h2>
-        </div>
-        <div id="superadmin-content"></div>
       </div>
 
       <!-- ── PROFILO ── -->
@@ -354,6 +342,19 @@
     </main>
   </div>
 
+  <!-- Superadmin overlay (nascosto: si apre solo con Ctrl+Shift+S + password) -->
+  <div id="superadmin-overlay" class="sa-overlay" style="display:none">
+    <div class="sa-panel">
+      <div class="sa-panel-header">
+        <h2>🌐 Superadmin</h2>
+        <button class="nav-icon-btn" onclick="closeSuperadminOverlay()" title="Chiudi">
+          <span class="material-icons-round">close</span>
+        </button>
+      </div>
+      <div id="superadmin-content"></div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast"></div>
 
@@ -367,7 +368,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=7"></script>
+  <script src="pronostici-app.js?v=9"></script>
   <datalist id="squadre-datalist"></datalist>
 </body>
 </html>
