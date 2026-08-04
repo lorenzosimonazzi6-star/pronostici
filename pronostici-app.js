@@ -39,6 +39,10 @@ const PTS_PERSONAL      = 3;
 
 const STORAGE_KEY = 'pron_v1';
 
+// Accesso superadmin nascosto: Ctrl+Shift+S → password. Qui è memorizzato solo
+// l'hash SHA-256 della password (la password in chiaro non è nel sorgente).
+const SUPERADMIN_PWD_HASH = 'b056fab42da260419217a7de0a31d107bd6fd385d5b3a03f9f168e7ec90d0d05';
+
 /* ═══════════════════════════════════════════════════════
    STATO GLOBALE
 ═══════════════════════════════════════════════════════ */
@@ -499,19 +503,37 @@ function attachGlobalListeners() {
   });
 }
 
-async function claimSuperadmin() {
-  if (S.superadminUid) return toast('Superadmin già assegnato', 'err');
-  if (!confirm('Diventare il superadmin del sito? Potrai gestire il database globale dei giocatori per tutte le leghe.')) return;
+// Accesso superadmin nascosto: attivato da Ctrl+Shift+S, protetto da password.
+async function promptSuperadminAccess() {
+  const pwd = prompt('Password superadmin:');
+  if (pwd == null) return;                 // annullato
+  const h = await sha256(pwd);
+  if (h !== SUPERADMIN_PWD_HASH) return toast('Password errata', 'err');
+
+  if (S.isSuperadmin) return toast('Sei già il superadmin', 'ok');
+  if (S.superadminUid && S.superadminUid !== uid)
+    return toast('Superadmin già assegnato a un altro account', 'err', 5000);
+
   loading(true);
   try {
     await db.ref('pronostici/config/superadminUid').set(uid);
-    toast('Sei ora il superadmin del sito!', 'ok', 4000);
+    toast('Accesso superadmin attivato!', 'ok', 4000);
+    showTab('admin');
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
     loading(false);
   }
 }
+
+// Scorciatoia nascosta Ctrl+Shift+S (solo da loggati): apre il prompt superadmin.
+document.addEventListener('keydown', e => {
+  if (!uid) return;                        // da non loggati non fa nulla
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+    e.preventDefault();
+    promptSuperadminAccess();
+  }
+});
 
 /* ═══════════════════════════════════════════════════════
    LOAD LEGA — Firebase listeners
@@ -952,16 +974,9 @@ function renderProfilo() {
       </div>
     </div>`;
 
-  // Superadmin del sito
+  // Superadmin del sito (l'accesso si attiva con la scorciatoia nascosta Ctrl+Shift+S)
   if (S.isSuperadmin) {
     html += `<div class="scelta-banner"><p style="color:var(--ok)"><span class="material-icons-round" style="font-size:1.1rem;vertical-align:middle">verified</span> Sei il <strong>superadmin</strong> del sito — gestisci il database globale dal tab Admin.</p></div>`;
-  } else if (!S.superadminUid) {
-    html += `<div class="scelta-banner">
-      <p style="color:var(--text2);margin-bottom:.5rem">Nessun superadmin del sito è ancora stato assegnato.</p>
-      <button class="btn-primary" onclick="claimSuperadmin()">
-        <span class="material-icons-round">shield</span> Diventa superadmin del sito
-      </button>
-    </div>`;
   }
 
   if (!hasDB) {
