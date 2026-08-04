@@ -269,27 +269,45 @@ function authErrMsg(code) {
    LEGA — Crea / Unisciti
 ═══════════════════════════════════════════════════════ */
 function switchLegaMode(mode) {
-  document.querySelectorAll('#lega-screen .auth-sw-btn').forEach(b =>
+  document.querySelectorAll('#lega-screen .auth-sw-btn[data-mode]').forEach(b =>
     b.classList.toggle('active', b.dataset.mode === mode));
   document.getElementById('lega-join-form').style.display   = mode === 'join'   ? '' : 'none';
   document.getElementById('lega-create-form').style.display = mode === 'create' ? '' : 'none';
 }
 
+// Lega pubblica (nessuna password) vs privata (password scelta dal creatore)
+function setLegaTipo(tipo) {
+  document.querySelectorAll('#create-tipo-switcher .auth-sw-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.tipo === tipo));
+  const pwdGroup = document.getElementById('create-pwd-group');
+  if (pwdGroup) pwdGroup.style.display = tipo === 'private' ? '' : 'none';
+  if (tipo === 'public') {
+    const p = document.getElementById('create-password');
+    if (p) p.value = '';
+  }
+}
+
 async function createLega() {
-  const legaNom = v('create-lega-name');
-  const pwd     = document.getElementById('create-password').value;
+  const legaNom   = v('create-lega-name');
+  const isPrivate = document.querySelector('#create-tipo-switcher .auth-sw-btn.active')?.dataset.tipo === 'private';
+  const pwd       = document.getElementById('create-password').value;
   if (!legaNom) return toast('Inserisci il nome della lega', 'err');
+  if (isPrivate && !pwd) return toast('Imposta una password per la lega privata', 'err');
 
   loading(true);
   try {
-    const pwdHash = pwd ? await sha256(pwd) : null;
     const ref     = db.ref('pronostici/leghe').push();
     const legaId  = ref.key;
 
-    await ref.set({
-      info: { nome: legaNom, adminUid: uid, pwdHash, createdAt: Date.now() },
+    const setObj = {
+      info: { nome: legaNom, adminUid: uid, isPrivate, createdAt: Date.now() },
       partecipanti: { [uid]: { nome: S.user.nome, joinedAt: Date.now() } }
-    });
+    };
+    // L'hash finisce in un nodo separato non leggibile dai non-membri:
+    // le regole confrontano la "prova" fornita al join senza esporlo.
+    if (isPrivate) setObj.secret = { pwdHash: await sha256(pwd) };
+
+    await ref.set(setObj);
 
     await Promise.all([
       db.ref(`pronostici/users/${uid}/leghe/${legaId}`).set(true),
@@ -365,10 +383,14 @@ async function selectLega(legaId, legaNome) {
   _joinLegaId = legaId;
   const snap = await db.ref(`pronostici/leghe/${legaId}/info`).once('value');
   const info = snap.val() || {};
+  const isPrivate = info.isPrivate === true;
   const pwdSection = document.getElementById('join-pwd-section');
+  const pwdField   = document.getElementById('join-password');
   document.getElementById('join-selected-name').textContent = legaNome;
-  document.getElementById('join-password').value = '';
-  document.getElementById('join-pwd-label').textContent = info.pwdHash ? 'Password richiesta' : 'Password (non richiesta)';
+  pwdField.value = '';
+  document.getElementById('join-pwd-label').textContent = isPrivate ? 'Password richiesta' : '';
+  // Nasconde il campo password per le leghe pubbliche
+  pwdField.closest('.form-group').style.display = isPrivate ? '' : 'none';
   pwdSection.style.display = '';
 }
 
@@ -379,19 +401,24 @@ async function joinLega() {
   loading(true);
   try {
     const snap = await db.ref(`pronostici/leghe/${_joinLegaId}/info`).once('value');
-    if (!snap.exists()) return toast('Lega non trovata', 'err');
+    if (!snap.exists()) { loading(false); return toast('Lega non trovata', 'err'); }
 
     const info = snap.val();
-    if (info.pwdHash) {
-      const h = await sha256(pwd);
-      if (h !== info.pwdHash) { loading(false); return toast('Password errata', 'err'); }
-    }
+    const isPrivate = info.isPrivate === true;
+    if (isPrivate && !pwd) { loading(false); return toast('Questa lega è privata: inserisci la password', 'err'); }
 
     const meSnap = await db.ref(`pronostici/leghe/${_joinLegaId}/partecipanti/${uid}`).once('value');
     if (!meSnap.exists()) {
-      await db.ref(`pronostici/leghe/${_joinLegaId}/partecipanti/${uid}`).set({
-        nome: S.user.nome, joinedAt: Date.now()
-      });
+      const entry = { nome: S.user.nome, joinedAt: Date.now() };
+      // Per le leghe private allega la "prova" (hash della password):
+      // le regole la confrontano lato server e rifiutano il join se errata.
+      if (isPrivate) entry.joinProof = await sha256(pwd);
+      try {
+        await db.ref(`pronostici/leghe/${_joinLegaId}/partecipanti/${uid}`).set(entry);
+      } catch (permErr) {
+        loading(false);
+        return toast('Password errata', 'err');
+      }
     }
 
     await db.ref(`pronostici/users/${uid}/leghe/${_joinLegaId}`).set(true);
@@ -644,7 +671,7 @@ function renderSchedina() {
   const matches   = info.matches || [];
   const threshold = info.ouThreshold || 2.5;
   const now       = Date.now();
-  const expired   = now > (info.deadline || 0) || info.status === 'completed' || info.status === 'closed';
+  const expired   = now > (info.deadline || 0) || info.status === 'completed';
   const myPreds   = sch.predictions?.[uid];
   const submitted = !!myPreds?.submittedAt;
   const risultati = sch.risultati || {};
@@ -697,8 +724,8 @@ function renderSchedina() {
       ? getMatchupResult(myScore.total, oppScore.total) : null;
     html += `
       <div class="my-score-banner">
-        <span>Il tuo punteggio: <strong>${myScore.total} / 14 pt</strong></span>
-        ${oppScore !== undefined ? `<span>${esc(S.parti[oppUid]?.nome)}: <strong>${oppScore.total} / 14 pt</strong></span>` : ''}
+        <span>Il tuo punteggio: <strong>${myScore.total} pt</strong></span>
+        ${oppScore !== undefined ? `<span>${esc(S.parti[oppUid]?.nome)}: <strong>${oppScore.total} pt</strong></span>` : ''}
         ${res ? `<span class="matchup-result ${res}">${matchupLabel(res)}</span>` : ''}
       </div>`;
   }
@@ -792,7 +819,7 @@ function renderSchedina() {
   html += `</div>`;
 
   // Partita Combo
-  html += buildComboSection(S.selSchId, matches, risultati, threshold, submitted, info);
+  html += buildComboSection(S.selSchId, matches, threshold, submitted);
 
   if (!submitted && expired) {
     html += `<div class="warn-banner">⏰ Deadline scaduta — non hai inviato il pronostico per questa giornata</div>`;
@@ -813,17 +840,30 @@ function renderSchedina() {
 /* ═══════════════════════════════════════════════════════
    SCELTA STAGIONALE BANNER (compatto, schedina)
 ═══════════════════════════════════════════════════════ */
+// Il gioco è "iniziato" appena viene pubblicata la prima schedina della lega.
+// Da quel momento la scelta stagionale non è più modificabile.
+function giocoIniziato() {
+  return S.schList.length > 0;
+}
+
 function renderSceltaBanner() {
   const hasDB = Object.keys(S.database.squadre).length > 0;
   if (!hasDB) return '';
+  const iniziato = giocoIniziato();
   if (S.miaScelta) {
     return `<div class="scelta-banner">
       <h3>🏟️ La tua scelta stagionale</h3>
       <div class="scelta-chosen">
         <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
         <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
-        <button class="btn-sm" onclick="showTab('profilo')">Modifica</button>
+        ${iniziato ? '' : `<button class="btn-sm" onclick="showTab('profilo')">Modifica</button>`}
       </div>
+    </div>`;
+  }
+  if (iniziato) {
+    return `<div class="scelta-banner scelta-banner-cta">
+      <span class="material-icons-round" style="color:var(--text3)">lock</span>
+      <span>Nessuna scelta stagionale impostata prima dell'inizio del gioco.</span>
     </div>`;
   }
   return `<div class="scelta-banner scelta-banner-cta">
@@ -869,7 +909,20 @@ function renderProfilo() {
         <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
         <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
       </div>
-      <button class="btn-sm" style="margin-top:.75rem" onclick="S.miaScelta=null;renderProfilo()">Cambia scelta</button>
+      ${giocoIniziato()
+        ? `<p class="admin-hint" style="margin-top:.75rem"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">lock</span> Il gioco è iniziato: la scelta non è più modificabile.</p>`
+        : `<button class="btn-sm" style="margin-top:.75rem" onclick="S.miaScelta=null;renderProfilo()">Cambia scelta</button>`}
+    </div>`;
+    el.innerHTML = html;
+    return;
+  }
+
+  if (giocoIniziato()) {
+    html += `<div class="scelta-banner">
+      <p style="color:var(--text2);text-align:center">
+        <span class="material-icons-round" style="font-size:1.1rem;vertical-align:middle">lock</span>
+        Il gioco è già iniziato. La scelta stagionale andava impostata prima della prima schedina e non è più disponibile.
+      </p>
     </div>`;
     el.innerHTML = html;
     return;
@@ -921,6 +974,7 @@ function onSceltaCompChange(comp) {
 
 async function salvaSceltaStagionale() {
   if (!S.user?.legaId) return;
+  if (giocoIniziato()) return toast('Il gioco è già iniziato — la scelta stagionale non è più modificabile', 'err', 5000);
   const squadraId   = document.getElementById('scelta-squadra')?.value;
   const giocatoreId = document.getElementById('scelta-giocatore')?.value;
   if (!squadraId)   return toast('Seleziona una squadra', 'err');
@@ -952,16 +1006,14 @@ async function salvaSceltaStagionale() {
 /* ═══════════════════════════════════════════════════════
    PARTITA COMBO
 ═══════════════════════════════════════════════════════ */
-function buildComboSection(schId, matches, risultati, threshold, submitted, info) {
+function buildComboSection(schId, matches, threshold, submitted) {
   if (!S.miaScelta) return '';
   const squadraId = S.miaScelta.squadraId;
   const comboMatch = matches.find(m => m.homeId === squadraId || m.awayId === squadraId);
   if (!comboMatch) return '';
 
-  const res = risultati[comboMatch.id];
   const sch = S.schedine[schId];
   const savedCombo = sch?.comboPreds?.[uid];
-  const alreadySubmitted = !!savedCombo?.submittedAt;
 
   // Giocatori del match
   const homeGiocatori = Object.entries(S.database.giocatori || {})
@@ -970,8 +1022,9 @@ function buildComboSection(schId, matches, risultati, threshold, submitted, info
     .filter(([, g]) => g.squadraId === comboMatch.awayId);
   const allGiocatori = [...homeGiocatori, ...awayGiocatori];
 
-  if (alreadySubmitted || (submitted && info.status !== undefined)) {
-    // Modalità lettura
+  // La combo viene inviata insieme alla schedina: se la schedina è già
+  // stata inviata, mostra la combo in sola lettura.
+  if (submitted) {
     const c = savedCombo || {};
     return `<div class="combo-card">
       <h3>⚡ Partita Combo — ${esc(comboMatch.home)} vs ${esc(comboMatch.away)}</h3>
@@ -1040,36 +1093,11 @@ function buildComboSection(schId, matches, risultati, threshold, submitted, info
         ).join('')}
       </select>
     </div>` : ''}
-    <div style="margin-top:.75rem">
-      <input type="hidden" id="combo-match-id" value="${comboMatch.id}">
-      <button class="btn-primary" onclick="submitCombo('${schId}')">
-        <span class="material-icons-round">bolt</span> Salva Combo
-      </button>
-    </div>
+    <p class="combo-hint" style="margin-top:.75rem;font-size:.8rem;color:var(--text2)">
+      <span class="material-icons-round" style="font-size:1rem;vertical-align:middle">info</span>
+      La combo viene inviata automaticamente insieme alla schedina.
+    </p>
   </div>`;
-}
-
-async function submitCombo(schId) {
-  if (!S.user?.legaId) return;
-  const matchId = document.getElementById('combo-match-id')?.value;
-  if (!matchId) return;
-  const info = S.schedine[schId]?.info || {};
-  if (Date.now() > (info.deadline || 0)) return toast('Deadline scaduta — combo non inviabile', 'err');
-
-  draftCombo.matchId = matchId;
-
-  loading(true);
-  try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/schedine/${schId}/comboPreds/${uid}`).set({
-      ...draftCombo,
-      submittedAt: Date.now()
-    });
-    toast('Combo salvata!', 'ok');
-  } catch(e) {
-    toast('Errore combo: ' + e.message, 'err');
-  } finally {
-    loading(false);
-  }
 }
 
 /* ══════════════════════════════════════════════════════
@@ -1180,11 +1208,17 @@ async function submitPredictions() {
   const errs = validateDraft(info, sch);
   if (errs.length) { toast(errs[0], 'err', 5000); return; }
 
+  // Avversario diretto di questa giornata (se esiste)
   const calRound = S.calendario.find(r => r.round === info.round);
+  let oppUid = null;
   if (calRound) {
     const m = calRound.matches.find(m => m.home === uid || m.away === uid);
-    const oppUid = m ? (m.home === uid ? m.away : m.home) : null;
-    const oppPreds = oppUid ? sch.predictions?.[oppUid] : null;
+    oppUid = m ? (m.home === uid ? m.away : m.home) : null;
+  }
+
+  // Pre-check veloce contro i pronostici già inviati dall'avversario (UX)
+  if (oppUid) {
+    const oppPreds = sch.predictions?.[oppUid];
     if (oppPreds?.submittedAt) {
       const errs2 = validateVsOpponent(info, oppPreds);
       if (errs2.length) { toast(errs2[0], 'err', 5000); return; }
@@ -1193,12 +1227,53 @@ async function submitPredictions() {
 
   loading(true);
   try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/schedine/${S.selSchId}/predictions/${uid}`).set({
-      predictions: { ...draft.preds },
-      jolly: draft.jolly,
-      submittedAt: Date.now()
-    });
+    // Prenotazione atomica della jolly per la coppia: se due avversari
+    // inviano nello stesso istante, la transazione serializza i due invii
+    // e impedisce che finiscano con la stessa jolly (fix race condition).
+    if (oppUid && draft.jolly) {
+      const pairKey = [uid, oppUid].sort().join('_');
+      const lockRef = db.ref(`pronostici/leghe/${S.user.legaId}/jolly/${info.round}/${pairKey}`);
+      const tx = await lockRef.transaction(cur => {
+        cur = cur || {};
+        if (cur[oppUid] && cur[oppUid] === draft.jolly) return; // conflitto → abort
+        cur[uid] = draft.jolly;
+        return cur;
+      });
+      if (!tx.committed) {
+        loading(false);
+        const mm = (info.matches || []).find(x => x.id === draft.jolly);
+        return toast(`L'avversario ha già scelto questa jolly (${esc(mm?.home||'')} vs ${esc(mm?.away||'')}) — scegline un'altra`, 'err', 5000);
+      }
+    }
+
+    const now = Date.now();
+
+    // Schedina + combo vengono inviate insieme in un unico update atomico.
+    const updates = {
+      [`predictions/${uid}`]: {
+        predictions: { ...draft.preds },
+        jolly: draft.jolly,
+        submittedAt: now
+      }
+    };
+
+    // Se la squadra stagionale dell'utente gioca in questa schedina,
+    // includi anche la combo (i campi non compilati restano vuoti).
+    const comboMatch = S.miaScelta
+      ? (info.matches || []).find(m => m.homeId === S.miaScelta.squadraId || m.awayId === S.miaScelta.squadraId)
+      : null;
+    if (comboMatch) {
+      updates[`comboPreds/${uid}`] = {
+        ...draftCombo,
+        matchId: comboMatch.id,
+        submittedAt: now
+      };
+    }
+
+    await db.ref(`pronostici/leghe/${S.user.legaId}/schedine/${S.selSchId}`).update(updates);
+
     draft = { preds:{}, jolly:null };
+    draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
     toast('Pronostico inviato!', 'ok');
   } catch(e) {
     toast('Errore invio: ' + e.message, 'err');
@@ -1322,7 +1397,12 @@ function calcScore(userId, schId) {
   if (comboPred?.submittedAt && comboPred.matchId) {
     const cr = risultati[comboPred.matchId];
     if (cr) {
-      if (Number(comboPred.scoreHome) === cr.homeGoals && Number(comboPred.scoreAway) === cr.awayGoals) {
+      // Risultato esatto: conta solo se ENTRAMBI i campi sono stati compilati
+      // (Number('') === 0 darebbe 8 punti erronei su un vero 0-0)
+      const shFilled = comboPred.scoreHome !== '' && comboPred.scoreHome !== null && comboPred.scoreHome !== undefined;
+      const saFilled = comboPred.scoreAway !== '' && comboPred.scoreAway !== null && comboPred.scoreAway !== undefined;
+      if (shFilled && saFilled &&
+          Number(comboPred.scoreHome) === cr.homeGoals && Number(comboPred.scoreAway) === cr.awayGoals) {
         total += PTS_COMBO_SCORE;
       }
       const r1 = checkPred(comboPred.result, cr, thr);
@@ -1396,15 +1476,23 @@ async function updateSfide(schId, punteggi, round) {
     const { home, away } = match;
     const hp = punteggi[home]?.total ?? null;
     const ap = punteggi[away]?.total ?? null;
-    if (hp === null || ap === null) continue;
 
+    // Se nessuno dei due ha inviato la schedina, la sfida non si disputa
+    if (hp === null && ap === null) continue;
+
+    const hPts = hp ?? 0;
+    const aPts = ap ?? 0;
+
+    // Un no-show (punteggio assente) perde a tavolino contro chi ha inviato
     let hRes, aRes;
-    if (hp > ap)      { hRes = 'W'; aRes = 'L'; }
-    else if (hp < ap) { hRes = 'L'; aRes = 'W'; }
-    else              { hRes = 'D'; aRes = 'D'; }
+    if (hp === null)      { hRes = 'L'; aRes = 'W'; }
+    else if (ap === null) { hRes = 'W'; aRes = 'L'; }
+    else if (hPts > aPts) { hRes = 'W'; aRes = 'L'; }
+    else if (hPts < aPts) { hRes = 'L'; aRes = 'W'; }
+    else                  { hRes = 'D'; aRes = 'D'; }
 
-    await db.ref(`${base}/${home}`).set({ opponent: away, pts: hp, oppPts: ap, result: hRes });
-    await db.ref(`${base}/${away}`).set({ opponent: home, pts: ap, oppPts: hp, result: aRes });
+    await db.ref(`${base}/${home}`).set({ opponent: away, pts: hPts, oppPts: aPts, result: hRes });
+    await db.ref(`${base}/${away}`).set({ opponent: home, pts: aPts, oppPts: hPts, result: aRes });
   }
 }
 
@@ -1585,7 +1673,7 @@ function renderStanding(el) {
           <tr class="${r.uid === uid ? 'my-row' : ''}">
             <td><span class="rank-badge rank-${i+1}">${i+1}</span></td>
             <td class="nome-cell">
-              ${r.nome}
+              ${esc(r.nome)}
               ${r.uid === uid ? '<span class="you-badge">Tu</span>' : ''}
             </td>
             <td>${r.g}</td>
@@ -2113,7 +2201,7 @@ function matchupLabel(res) {
 }
 
 function statusLabel(s) {
-  return s === 'open' ? 'Aperta' : s === 'completed' ? 'Completata' : s === 'closed' ? 'Chiusa' : s || '?';
+  return s === 'open' ? 'Aperta' : s === 'completed' ? 'Completata' : s || '?';
 }
 
 function fmtDateShort(ts) {

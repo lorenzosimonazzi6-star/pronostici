@@ -1,0 +1,98 @@
+{
+  "rules": {
+    "pronostici": {
+      ".read": false,
+      ".write": false,
+
+      "users": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid"
+        }
+      },
+
+      "legheNomi": {
+        ".read": "auth != null",
+        "$legaId": {
+          ".write": "auth != null && (!data.exists() || root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid)",
+          ".validate": "newData.isString() && newData.val().length <= 50"
+        }
+      },
+
+      "leghe": {
+        "$legaId": {
+          ".read": "auth != null && root.child('pronostici/leghe/' + $legaId + '/partecipanti/' + auth.uid).exists()",
+          ".write": "auth != null && !data.exists() && newData.child('info/adminUid').val() === auth.uid",
+
+          "info": {
+            ".read": "auth != null",
+            ".write": "auth != null && data.exists() && data.child('adminUid').val() === auth.uid && newData.child('adminUid').val() === auth.uid"
+          },
+
+          "secret": {
+            ".read": false,
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
+          "partecipanti": {
+            "$puid": {
+              ".read": "auth != null && $puid === auth.uid",
+              ".write": "auth != null && $puid === auth.uid && (data.exists() || root.child('pronostici/leghe/' + $legaId + '/info/isPrivate').val() !== true || newData.child('joinProof').val() === root.child('pronostici/leghe/' + $legaId + '/secret/pwdHash').val())"
+            }
+          },
+
+          "calendario": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
+          "database": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
+          "sfide": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
+          "standing": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
+          "jolly": {
+            "$round": {
+              "$pairKey": {
+                ".write": "auth != null && $pairKey.contains(auth.uid)",
+                "$puid": {
+                  ".validate": "$puid === auth.uid || (data.exists() && data.val() === newData.val())"
+                }
+              }
+            }
+          },
+
+          "scelteStagionali": {
+            "$puid": {
+              ".write": "auth != null && $puid === auth.uid && !root.child('pronostici/leghe/' + $legaId + '/schedine').exists()"
+            }
+          },
+
+          "schedine": {
+            "$schId": {
+              ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
+
+              "predictions": {
+                "$puid": {
+                  ".write": "auth != null && $puid === auth.uid && !data.exists() && now < root.child('pronostici/leghe/' + $legaId + '/schedine/' + $schId + '/info/deadline').val()"
+                }
+              },
+
+              "comboPreds": {
+                "$puid": {
+                  ".write": "auth != null && $puid === auth.uid && !data.exists() && now < root.child('pronostici/leghe/' + $legaId + '/schedine/' + $schId + '/info/deadline').val()"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
