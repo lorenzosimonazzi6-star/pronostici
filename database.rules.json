@@ -4,6 +4,18 @@
       ".read": false,
       ".write": false,
 
+      "config": {
+        ".read": "auth != null",
+        "superadminUid": {
+          ".write": "auth != null && (!data.exists() || data.val() === auth.uid)"
+        }
+      },
+
+      "database": {
+        ".read": "auth != null",
+        ".write": "auth != null && root.child('pronostici/config/superadminUid').val() === auth.uid"
+      },
+
       "users": {
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",

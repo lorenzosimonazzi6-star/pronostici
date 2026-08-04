@@ -55,6 +55,8 @@ let S = {
   standing  : {},
   sfide     : {},
   isAdmin   : false,
+  isSuperadmin : false,
+  superadminUid: null,
   tab       : 'schedina',
   selSchId  : null,
   database        : { squadre: {}, giocatori: {} },
@@ -70,6 +72,8 @@ let draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null
 
 let _booting       = false;   // guard contro double-boot
 let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
+let _globalListeners = [];    // listener globali (superadmin + database globale)
+let _globalAttached  = false;
 
 /* ═══════════════════════════════════════════════════════
    INIT FIREBASE
@@ -84,6 +88,9 @@ auth.onAuthStateChanged(user => {
     boot(user);
   } else {
     uid = null;
+    _globalListeners.forEach(r => r.off());
+    _globalListeners = [];
+    _globalAttached = false;
     showAuthScreen();
   }
 });
@@ -100,6 +107,9 @@ async function boot(user) {
     email:  user.email,
     legaId: null
   };
+
+  // Listener globali (superadmin + database giocatori condiviso), indipendenti dalla lega
+  attachGlobalListeners();
 
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
   if (saved && saved.uid === uid && saved.legaId) {
@@ -238,7 +248,14 @@ async function registerUser() {
   try {
     const cred = await auth.createUserWithEmailAndPassword(email, pwd);
     await cred.user.updateProfile({ displayName: nome });
-    boot(auth.currentUser);
+    await auth.currentUser.reload();
+    // onAuthStateChanged può aver già eseguito boot() col displayName ancora
+    // vuoto (mostrando il prefisso email): riallinea stato e UI al nome scelto.
+    if (S.user) S.user.nome = nome;
+    const label = document.getElementById('lega-user-label');
+    if (label) label.textContent = `Ciao, ${nome}!`;
+    const navName = document.getElementById('nav-user-name');
+    if (navName) navName.textContent = nome;
   } catch(e) {
     toast(authErrMsg(e.code), 'err');
   } finally {
@@ -442,11 +459,58 @@ function exitLega() {
   S.legaInfo = null; S.parti = {}; S.calendario = []; S.schedine = {};
   S.schList = []; S.standing = {}; S.sfide = {}; S.selSchId = null;
   S.isAdmin = false; S.tab = 'schedina';
-  S.database = { squadre: {}, giocatori: {} };
+  // S.database, S.isSuperadmin, S.superadminUid restano: sono globali (non per-lega)
   S.scelteStagionali = {}; S.miaScelta = null;
   draft = { preds:{}, jolly:null };
   draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
   showLegaScreen();
+}
+
+/* ═══════════════════════════════════════════════════════
+   GLOBAL — Superadmin & Database giocatori condiviso
+═══════════════════════════════════════════════════════ */
+function updateAdminTabVisibility() {
+  const adminTab = document.querySelector('.admin-tab');
+  if (adminTab) adminTab.style.display = (S.isAdmin || S.isSuperadmin) ? '' : 'none';
+}
+
+function attachGlobalListeners() {
+  if (_globalAttached) return;
+  _globalAttached = true;
+  const onG = (path, cb) => { const ref = db.ref(path); ref.on('value', cb); _globalListeners.push(ref); };
+
+  // Chi è il superadmin del sito
+  onG('pronostici/config/superadminUid', snap => {
+    S.superadminUid = snap.val() || null;
+    S.isSuperadmin  = !!uid && S.superadminUid === uid;
+    updateAdminTabVisibility();
+    if (S.tab === 'admin')   renderAdmin();
+    if (S.tab === 'profilo') renderProfilo();
+  });
+
+  // Database giocatori GLOBALE, condiviso da tutte le leghe
+  onG('pronostici/database', snap => {
+    const raw = snap.val() || {};
+    S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
+    updateSquadreDatelist();
+    if (S.tab === 'admin')    renderAdmin();
+    if (S.tab === 'profilo')  renderProfilo();
+    if (S.tab === 'schedina') renderSchedina();
+  });
+}
+
+async function claimSuperadmin() {
+  if (S.superadminUid) return toast('Superadmin già assegnato', 'err');
+  if (!confirm('Diventare il superadmin del sito? Potrai gestire il database globale dei giocatori per tutte le leghe.')) return;
+  loading(true);
+  try {
+    await db.ref('pronostici/config/superadminUid').set(uid);
+    toast('Sei ora il superadmin del sito!', 'ok', 4000);
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -470,8 +534,7 @@ function loadLega(legaId) {
     S.isAdmin  = S.legaInfo.adminUid === uid;
     document.getElementById('nav-lega-name').textContent = S.legaInfo.nome || 'Lega';
     document.getElementById('nav-user-name').textContent  = S.user.nome;
-    const adminTab = document.querySelector('.admin-tab');
-    if (adminTab) adminTab.style.display = S.isAdmin ? '' : 'none';
+    updateAdminTabVisibility();
     if (S.tab === 'admin') renderAdmin();
   });
 
@@ -519,14 +582,7 @@ function loadLega(legaId) {
     if (S.tab === 'calendario') renderCalendario(curCalView());
   });
 
-  // ── Database squadre/giocatori ──
-  _on(`pronostici/leghe/${legaId}/database`, snap => {
-    const raw = snap.val() || {};
-    S.database = { squadre: raw.squadre || {}, giocatori: raw.giocatori || {} };
-    if (S.tab === 'admin')   renderAdmin();
-    if (S.tab === 'profilo') renderProfilo();
-    updateSquadreDatelist();
-  });
+  // ── Database squadre/giocatori: ora è GLOBALE (vedi attachGlobalListeners) ──
 
   // ── Scelte stagionali ──
   _on(`pronostici/leghe/${legaId}/scelteStagionali`, snap => {
@@ -896,8 +952,20 @@ function renderProfilo() {
       </div>
     </div>`;
 
+  // Superadmin del sito
+  if (S.isSuperadmin) {
+    html += `<div class="scelta-banner"><p style="color:var(--ok)"><span class="material-icons-round" style="font-size:1.1rem;vertical-align:middle">verified</span> Sei il <strong>superadmin</strong> del sito — gestisci il database globale dal tab Admin.</p></div>`;
+  } else if (!S.superadminUid) {
+    html += `<div class="scelta-banner">
+      <p style="color:var(--text2);margin-bottom:.5rem">Nessun superadmin del sito è ancora stato assegnato.</p>
+      <button class="btn-primary" onclick="claimSuperadmin()">
+        <span class="material-icons-round">shield</span> Diventa superadmin del sito
+      </button>
+    </div>`;
+  }
+
   if (!hasDB) {
-    html += `<div class="scelta-banner"><p style="color:var(--text2);text-align:center">Il database squadre non è ancora stato caricato dall'admin.</p></div>`;
+    html += `<div class="scelta-banner"><p style="color:var(--text2);text-align:center">Il database giocatori non è ancora stato caricato dal superadmin.</p></div>`;
     el.innerHTML = html;
     return;
   }
@@ -1732,7 +1800,7 @@ function toggleAdminSection(id) {
 function renderAdmin() {
   const el = document.getElementById('admin-content');
   if (!el) return;
-  if (!S.isAdmin) { el.innerHTML = '<p style="color:var(--danger);padding:1rem">Accesso negato</p>'; return; }
+  if (!S.isAdmin && !S.isSuperadmin) { el.innerHTML = '<p style="color:var(--danger);padding:1rem">Accesso negato</p>'; return; }
 
   const nParti     = Object.keys(S.parti).length;
   const hasCalendar = S.calendario.length > 0;
@@ -1746,27 +1814,43 @@ function renderAdmin() {
     ? [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))]
     : [];
 
-  el.innerHTML = `
-
-    <!-- Database Squadre & Giocatori (aperta) -->
+  const dbSection = S.isSuperadmin
+    ? `
+    <!-- Database GLOBALE giocatori (Superadmin) -->
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('db')">
-        <h3>🗃️ Database Squadre &amp; Giocatori</h3>
+        <h3>🌐 Database Globale — Superadmin</h3>
         <span class="admin-toggle-icon open material-icons-round" id="adm-icon-db">expand_more</span>
       </div>
       <div class="admin-section-body" id="adm-body-db">
-        <p class="admin-hint">Carica un CSV con colonne: Competizione, Squadra, Giocatore</p>
+        <p class="admin-hint">Carica un CSV con colonne: Competizione, Squadra, Giocatore (le colonne extra vengono ignorate). Vale per <strong>tutte</strong> le leghe.</p>
         <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
           <input type="file" id="db-csv-input" accept=".csv" style="color:var(--text2);font-size:.85rem">
           <button class="btn-secondary" onclick="uploadDatabase()">
-            <span class="material-icons-round">upload</span> Carica CSV
+            <span class="material-icons-round">upload</span> Carica CSV globale
           </button>
         </div>
         ${nSquadre > 0
-          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori caricati</p>`
-          : `<p class="admin-hint">Nessun database ancora caricato</p>`}
+          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori (database globale)</p>`
+          : `<p class="admin-hint">Nessun database globale ancora caricato</p>`}
       </div>
-    </div>
+    </div>`
+    : `
+    <!-- Database giocatori (sola lettura per l'admin di lega) -->
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('db')">
+        <h3>🗃️ Database Giocatori</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-db">expand_more</span>
+      </div>
+      <div class="admin-section-body" id="adm-body-db">
+        ${nSquadre > 0
+          ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori disponibili</p>`
+          : `<p class="admin-hint">Il database globale non è ancora stato caricato dal superadmin.</p>`}
+        <p class="admin-hint">Il database giocatori è gestito a livello di sito dal superadmin.</p>
+      </div>
+    </div>`;
+
+  const leagueSections = S.isAdmin ? `
 
     <!-- Partecipanti (chiusa di default) -->
     <div class="admin-section">
@@ -1901,7 +1985,9 @@ function renderAdmin() {
               </div>`).join('')}
           </div>` : '<p class="admin-info">Nessuna schedina ancora</p>'}
       </div>
-    </div>`;
+    </div>` : '';
+
+  el.innerHTML = dbSection + leagueSections;
 }
 
 function buildResultForm(schId) {
@@ -1961,6 +2047,7 @@ function toSlug(str) {
 }
 
 async function uploadDatabase() {
+  if (!S.isSuperadmin) return toast('Solo il superadmin può caricare il database globale', 'err');
   const input = document.getElementById('db-csv-input');
   if (!input?.files?.length) return toast('Seleziona un file CSV', 'err');
   const file = input.files[0];
@@ -2002,11 +2089,11 @@ async function uploadDatabase() {
 
   loading(true);
   try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/database`).set({
+    await db.ref('pronostici/database').set({
       squadre   : squadreMap,
       giocatori : gioMap
     });
-    toast(`✅ ${nSq} squadre, ${nGio} giocatori caricati`, 'ok', 5000);
+    toast(`✅ ${nSq} squadre, ${nGio} giocatori caricati (globale)`, 'ok', 5000);
   } catch(e) {
     toast('Errore upload: ' + e.message, 'err');
   } finally {
