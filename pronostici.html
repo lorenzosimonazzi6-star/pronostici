@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=10">
+  <link rel="stylesheet" href="pronostici.css?v=11">
 </head>
 <body>
 
@@ -290,18 +290,22 @@
             <p>L'admin designa una partita bonus da <strong>3 punti</strong>, uguale per tutti i partecipanti della lega. Non può coincidere con la tua jolly.</p>
           </section>
           <section class="reg-section">
-            <h3>⚡ Partita Combo</h3>
-            <p>Nelle giornate in cui la tua <strong>squadra stagionale</strong> gioca, sblocchi la Partita Combo su quel match. Viene inviata <strong>insieme alla schedina</strong> e assegna punti extra:</p>
+            <h3>⚡ Box Combo (squadra stagionale)</h3>
+            <p>Compare <strong>solo</strong> se la tua <strong>squadra stagionale</strong> è tra le 10 partite della schedina. Su quella partita puoi pronosticare, e viene inviato <strong>insieme alla schedina</strong>:</p>
             <ul>
               <li>Risultato esatto (es. 2-1): <strong>8 punti</strong></li>
-              <li>Combo esito + GG/NG + Under/Over tutti e tre corretti: <strong>5 punti</strong></li>
-              <li>Marcatore indovinato: <strong>3 punti</strong></li>
+              <li>Combo esito (1/X/2) + GG/NG + Under/Over tutti e tre corretti: <strong>5 punti</strong></li>
+              <li>Marcatore — un qualsiasi giocatore delle <strong>due</strong> squadre della partita: <strong>3 punti</strong></li>
             </ul>
             <p class="reg-note">Ogni campo è facoltativo: compila solo quelli su cui vuoi rischiare.</p>
           </section>
           <section class="reg-section">
-            <h3>🎯 Marcatore personale</h3>
-            <p>Se il <strong>giocatore</strong> scelto a inizio stagione segna in una partita presente nella schedina, guadagni <strong>3 punti</strong> (indipendentemente dal pronostico su quella partita).</p>
+            <h3>🎯 Box Gol del tuo giocatore</h3>
+            <p>Compare <strong>solo</strong> se la <strong>squadra del tuo giocatore stagionale</strong> è tra le 10 partite della schedina. Puoi pronosticare che il tuo giocatore segni in quella giornata:</p>
+            <ul>
+              <li>Se lo pronostichi e il giocatore segna: <strong>3 punti</strong></li>
+            </ul>
+            <p class="reg-note">È un pronostico opt-in inviato con la schedina: se non lo attivi, non guadagni (né rischi) i 3 punti.</p>
           </section>
           <section class="reg-section">
             <h3>🏆 Punteggio per schedina</h3>
@@ -368,7 +372,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=10"></script>
+  <script src="pronostici-app.js?v=11"></script>
   <datalist id="squadre-datalist"></datalist>
 </body>
 </html>

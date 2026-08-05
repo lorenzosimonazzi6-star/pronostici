@@ -869,17 +869,12 @@ function renderSchedina() {
     const correct   = (res && predType !== undefined) ? checkPred(predType, res, threshold) : null;
     const pts       = myScore?.breakdown?.[match.id]?.points;
 
-    // Badge marcatore personale
+    // Badge marcatore personale (il punteggio è gestito nel box "Gol del tuo giocatore")
     let personalBadge = '';
     if (S.miaScelta?.giocatoreId) {
       const playerSq = S.database.giocatori?.[S.miaScelta.giocatoreId]?.squadraId;
       if (playerSq && (match.homeId === playerSq || match.awayId === playerSq)) {
-        const scorers = res?.scorers || [];
-        if (submitted && myScore !== undefined && scorers.includes(S.miaScelta.giocatoreId)) {
-          personalBadge = `<span class="badge-personal">+3 🎯</span>`;
-        } else {
-          personalBadge = `<span class="badge-personal">⚡ Il tuo giocatore</span>`;
-        }
+        personalBadge = `<span class="badge-personal">⚡ Il tuo giocatore</span>`;
       }
     }
 
@@ -926,8 +921,9 @@ function renderSchedina() {
 
   html += `</div>`;
 
-  // Partita Combo
+  // Box Combo (squadra stagionale) + Box Gol del tuo giocatore
   html += buildComboSection(S.selSchId, matches, threshold, submitted);
+  html += buildPersonalGoalSection(matches, submitted, sch);
 
   if (!submitted && expired) {
     html += `<div class="warn-banner">⏰ Deadline scaduta — non hai inviato il pronostico per questa giornata</div>`;
@@ -1393,6 +1389,49 @@ function buildComboSection(schId, matches, threshold, submitted) {
   </div>`;
 }
 
+/* ═══════════════════════════════════════════════════════
+   BOX GOL DEL TUO GIOCATORE (marcatore personale, opt-in)
+   Appare solo se la squadra del giocatore stagionale è in schedina.
+═══════════════════════════════════════════════════════ */
+function buildPersonalGoalSection(matches, submitted, sch) {
+  if (!S.miaScelta?.giocatoreId) return '';
+  const playerTeam = S.database.giocatori?.[S.miaScelta.giocatoreId]?.squadraId;
+  if (!playerTeam) return '';
+  const match = matches.find(m => m.homeId === playerTeam || m.awayId === playerTeam);
+  if (!match) return '';   // il box compare solo se la squadra del giocatore gioca
+
+  const playerName = S.miaScelta.giocatoreName || S.database.giocatori?.[S.miaScelta.giocatoreId]?.nome || '?';
+  const res = (sch.risultati || {})[match.id];
+
+  if (submitted) {
+    const predicted = !!sch.predictions?.[uid]?.personalGoal;
+    let esito = '';
+    if (res) {
+      const segnato = (res.scorers || []).includes(S.miaScelta.giocatoreId);
+      esito = predicted
+        ? (segnato ? `<span class="pts-badge">+${PTS_PERSONAL} 🎯 ha segnato!</span>` : `<span style="color:var(--text3)">non ha segnato</span>`)
+        : `<span style="color:var(--text3)">non pronosticato</span>`;
+    }
+    return `<div class="combo-card">
+      <h3>🎯 Il tuo giocatore — ${esc(playerName)}</h3>
+      <p style="font-size:.85rem;color:var(--text2)">
+        ${esc(match.home)} vs ${esc(match.away)} · Gol pronosticato: <strong>${predicted ? 'SÌ' : 'no'}</strong> ${esito}
+      </p>
+    </div>`;
+  }
+
+  const sel = !!draft.personalGoal;
+  return `<div class="combo-card">
+    <h3>🎯 Il tuo giocatore — ${esc(playerName)}</h3>
+    <p style="font-size:.85rem;color:var(--text2)">Gioca in ${esc(match.home)} vs ${esc(match.away)}. Pronostica che segni per +${PTS_PERSONAL} punti.</p>
+    <div class="jolly-toggle">
+      <button class="btn-jolly ${sel ? 'selected' : ''}" onclick="draft.personalGoal=!draft.personalGoal;renderSchedina()">
+        ${sel ? '🎯 Hai pronosticato: SEGNA' : '☆ Pronostica il gol del tuo giocatore'}
+      </button>
+    </div>
+  </div>`;
+}
+
 /* ══════════════════════════════════════════════════════
    BOTTONI PREDICTION
 ══════════════════════════════════════════════════════ */
@@ -1546,6 +1585,7 @@ async function submitPredictions() {
       [`predictions/${uid}`]: {
         predictions: { ...draft.preds },
         jolly: draft.jolly,
+        personalGoal: !!draft.personalGoal,
         submittedAt: now
       }
     };
@@ -1708,9 +1748,9 @@ function calcScore(userId, schId) {
     }
   }
 
-  // Marcatore personale
+  // Marcatore personale — solo se l'utente ha pronosticato il gol nel box dedicato
   const miaS = S.scelteStagionali?.[userId];
-  if (miaS?.giocatoreId) {
+  if (miaS?.giocatoreId && pred.personalGoal) {
     const playerSquadra = S.database.giocatori?.[miaS.giocatoreId]?.squadraId;
     if (playerSquadra) {
       for (const match of info.matches || []) {
