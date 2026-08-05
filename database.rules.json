@@ -86,6 +86,19 @@
             }
           },
 
+          "scelteLocks": {
+            "squadre": {
+              "$sqId": {
+                ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && (!newData.exists() || newData.val() === auth.uid)"
+              }
+            },
+            "giocatori": {
+              "$gId": {
+                ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && (!newData.exists() || newData.val() === auth.uid)"
+              }
+            }
+          },
+
           "schedine": {
             "$schId": {
               ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",

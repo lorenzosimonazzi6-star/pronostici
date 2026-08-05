@@ -1141,6 +1141,17 @@ function renderProfilo() {
   startSceltaCountdown(deadline);
 }
 
+// Squadre e giocatori già scelti da ALTRI partecipanti (non selezionabili)
+function getTakenScelte() {
+  const teams = new Set(), players = new Set();
+  for (const [pid, sc] of Object.entries(S.scelteStagionali || {})) {
+    if (pid === uid || !sc) continue;
+    if (sc.squadraId)   teams.add(sc.squadraId);
+    if (sc.giocatoreId) players.add(sc.giocatoreId);
+  }
+  return { teams, players };
+}
+
 function onSceltaCompChange(comp) {
   const group  = document.getElementById('scelta-squadra-group');
   const sel    = document.getElementById('scelta-squadra');
@@ -1152,14 +1163,20 @@ function onSceltaCompChange(comp) {
     return;
   }
   group.style.display = '';
+  const taken = getTakenScelte();
   const squadre = Object.entries(S.database.squadre)
     .filter(([, s]) => s.competizione === comp)
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
-  const optsSquadre = squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
-  sel.innerHTML = '<option value="">— Scegli squadra —</option>' + optsSquadre;
-  // Filtro squadra per il giocatore: "Tutte" + squadre della competizione
+  // La tua squadra: quelle già prese da altri sono disabilitate
+  sel.innerHTML = '<option value="">— Scegli squadra —</option>' +
+    squadre.map(([id, s]) => {
+      const t = taken.teams.has(id);
+      return `<option value="${esc(id)}" ${t ? 'disabled' : ''}>${esc(s.nome)}${t ? ' — già scelta' : ''}</option>`;
+    }).join('');
+  // Filtro squadra per il giocatore: tutte le squadre della competizione (anche quelle "prese" come team)
   const fsq = document.getElementById('scelta-fsquadra');
-  if (fsq) fsq.innerHTML = '<option value="">Tutte le squadre</option>' + optsSquadre;
+  if (fsq) fsq.innerHTML = '<option value="">Tutte le squadre</option>' +
+    squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
   const fruolo = document.getElementById('scelta-fruolo');
   if (fruolo) fruolo.value = '';
   if (gblock) gblock.style.display = '';
@@ -1186,15 +1203,17 @@ function refreshSceltaGiocatori() {
       .filter(([, s]) => s.competizione === comp)
       .map(([id]) => id)
   );
+  const taken = getTakenScelte();
   const giocatori = Object.entries(S.database.giocatori || {})
     .filter(([, g]) => teamsInComp.has(g.squadraId))
     .filter(([, g]) => !fsq || g.squadraId === fsq)
     .filter(([, g]) => !fruolo || g.ruolo === fruolo)
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
   sel.innerHTML = '<option value="">— Scegli giocatore —</option>' +
-    giocatori.map(([id, g]) =>
-      `<option value="${esc(id)}">${esc(g.nome)} — ${esc(g.squadraNome || '')}${g.ruolo ? ' (' + esc(g.ruolo) + ')' : ''}</option>`
-    ).join('');
+    giocatori.map(([id, g]) => {
+      const t = taken.players.has(id);
+      return `<option value="${esc(id)}" ${t ? 'disabled' : ''}>${esc(g.nome)} — ${esc(g.squadraNome || '')}${g.ruolo ? ' (' + esc(g.ruolo) + ')' : ''}${t ? ' — già scelto' : ''}</option>`;
+    }).join('');
 }
 
 async function salvaSceltaStagionale() {
@@ -1209,6 +1228,14 @@ async function salvaSceltaStagionale() {
   const giocatore = S.database.giocatori[giocatoreId];
   if (!squadra || !giocatore) return toast('Dati non validi', 'err');
 
+  // Unicità per lega: squadra e giocatore non già presi da altri
+  const taken = getTakenScelte();
+  if (taken.teams.has(squadraId))    return toast('Squadra già scelta da un altro partecipante', 'err', 5000);
+  if (taken.players.has(giocatoreId)) return toast('Giocatore già scelto da un altro partecipante', 'err', 5000);
+
+  const legaId = S.user.legaId;
+  const old    = S.scelteStagionali?.[uid] || {};   // scelta precedente (per rilasciare i lock)
+
   loading(true);
   try {
     const data = {
@@ -1219,10 +1246,19 @@ async function salvaSceltaStagionale() {
       giocatoreName : giocatore.nome,
       setAt         : Date.now()
     };
-    await db.ref(`pronostici/leghe/${S.user.legaId}/scelteStagionali/${uid}`).set(data);
+
+    // Scrittura atomica: scelta + rilascio lock vecchi + acquisizione lock nuovi.
+    // Se un altro ha già preso la squadra/il giocatore, le regole rifiutano l'intera update.
+    const updates = { [`scelteStagionali/${uid}`]: data };
+    if (old.squadraId   && old.squadraId   !== squadraId)   updates[`scelteLocks/squadre/${old.squadraId}`]     = null;
+    if (old.giocatoreId && old.giocatoreId !== giocatoreId) updates[`scelteLocks/giocatori/${old.giocatoreId}`] = null;
+    updates[`scelteLocks/squadre/${squadraId}`]     = uid;
+    updates[`scelteLocks/giocatori/${giocatoreId}`] = uid;
+
+    await db.ref(`pronostici/leghe/${legaId}`).update(updates);
     toast('Scelta salvata!', 'ok');
   } catch(e) {
-    toast('Errore: ' + e.message, 'err');
+    toast('Squadra o giocatore già scelti da un altro partecipante', 'err', 5000);
   } finally {
     loading(false);
   }
