@@ -892,7 +892,7 @@ function renderSchedina() {
                 <span class="match-vs">vs</span>
                 <span>${esc(match.away)}</span>
               </div>
-              <div class="match-kickoff">${fmtDateFull(match.kickoff)}</div>
+              ${match.kickoff ? `<div class="match-kickoff">${fmtDateFull(match.kickoff)}</div>` : ''}
             </div>
             ${res ? `<div class="match-result">${res.homeGoals} — ${res.awayGoals}</div>` : ''}
           </div>
@@ -2265,14 +2265,6 @@ function renderAdmin() {
             <label>Deadline</label>
             <input type="datetime-local" id="adm-deadline" style="color-scheme:dark">
           </div>
-          <div class="form-group">
-            <label>Over/Under</label>
-            <select id="adm-ou">
-              <option value="1.5">1.5</option>
-              <option value="2.5" selected>2.5</option>
-              <option value="3.5">3.5</option>
-            </select>
-          </div>
         </div>
 
         <div id="adm-matches-list">
@@ -2301,7 +2293,6 @@ function renderAdmin() {
                 <input type="hidden" id="adm-away-id-${i}">
                 <input type="text" id="adm-comp-${i}" placeholder="Competizione" class="inp-comp">
               `}
-              <input type="datetime-local" id="adm-kick-${i}" class="inp-kick" style="color-scheme:dark">
             </div>`).join('')}
         </div>
 
@@ -2412,15 +2403,38 @@ function toSlug(str) {
   return (str || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
+// Parser CSV: gestisce campi tra virgolette (con "" interne) e separatore configurabile
+function parseCsvLine(line, delim) {
+  const out = []; let cur = ''; let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === '"') { if (line[i+1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else {
+      if (c === '"') q = true;
+      else if (c === delim) { out.push(cur); cur = ''; }
+      else cur += c;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
 async function uploadDatabase() {
   if (!S.isSuperadmin) return toast('Solo il superadmin può caricare il database globale', 'err');
   const input = document.getElementById('db-csv-input');
   if (!input?.files?.length) return toast('Seleziona un file CSV', 'err');
   const file = input.files[0];
 
-  const text = await file.text();
+  const text = (await file.text()).replace(/^﻿/, '');   // rimuove il BOM
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return toast('File CSV vuoto', 'err');
+
+  // Rileva automaticamente il separatore dall'header (; , o tab)
+  const header = lines[0];
+  const counts = { ';': header.split(';').length, ',': header.split(',').length, '\t': header.split('\t').length };
+  const delim = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
 
   // Salta header
   const rows = lines.slice(1);
@@ -2428,7 +2442,7 @@ async function uploadDatabase() {
   const gioMap     = {};
 
   for (const line of rows) {
-    const parts = line.split(',');
+    const parts = parseCsvLine(line, delim);
     const competizione = (parts[0] || '').trim();
     const squadraNome  = (parts[1] || '').trim();
     const giocNome     = (parts[2] || '').trim();
@@ -2530,7 +2544,6 @@ function buildRoundRobin(ids) {
 async function createSchedina() {
   const round    = parseInt(document.getElementById('adm-round').value);
   const deadlineStr = document.getElementById('adm-deadline').value;
-  const ouThr    = parseFloat(document.getElementById('adm-ou').value);
   const bonusVal = document.getElementById('adm-bonus').value;
 
   if (!deadlineStr) return toast('Imposta la deadline', 'err');
@@ -2551,14 +2564,13 @@ async function createSchedina() {
     const away   = dbLoaded
       ? (awayId ? S.database.squadre[awayId]?.nome || '' : '')
       : (document.getElementById(`adm-away-${i}`)?.value || '').trim();
-    const kickStr = document.getElementById(`adm-kick-${i}`)?.value;
     if (!home || !away) return toast(`Partita ${i+1}: inserisci casa e ospite`, 'err');
     matches.push({
       id: `m${i}`,
       home, away,
       homeId, awayId,
       competition: comp || '',
-      kickoff: kickStr ? new Date(kickStr).getTime() : null
+      kickoff: null
     });
   }
 
@@ -2568,7 +2580,7 @@ async function createSchedina() {
     await ref.set({
       info: {
         round, matches, bonusMatchId: bonusVal,
-        deadline, ouThreshold: ouThr,
+        deadline, ouThreshold: 2.5,
         status: 'open', createdAt: Date.now()
       }
     });
