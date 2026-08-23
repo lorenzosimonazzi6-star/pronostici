@@ -35,6 +35,12 @@
   color: var(--accent);
 }
 
+/* ── Giocate schedina (nuovo modello) ── */
+.pred-specials { margin-top: .35rem; }
+.pred-marcatore { margin-top: .4rem; }
+.pred-marcatore select { width: 100%; }
+.pred-kind { margin-top: .35rem; display: flex; gap: .4rem; flex-wrap: wrap; }
+
 :root {
   --bg:        #0a0e1a;
   --bg2:       #101627;

@@ -19,23 +19,34 @@ const FIREBASE_CONFIG = {
    COSTANTI
 ═══════════════════════════════════════════════════════ */
 const SIMPLE  = ['1','X','2'];
-const SPECIAL = ['GG','NG','U','O'];
 const DOUBLE  = ['1X','X2','12'];
+const SPECIAL = ['GG','NG','PARI','DISPARI','U15','O15','U25','O25','U35','O35'];
 
-const MAX_SPECIAL = 2;
-const MAX_DOUBLE  = 1;
+// Limiti per schedina (giocate opzionali)
+const MAX_DOUBLE    = 1;   // 1 doppia
+const MAX_SPECIAL   = 1;   // 1 speciale standalone
+const MAX_COMBO     = 1;   // 1 combo o tricombo
+const MAX_MARCATORE = 1;   // 1 marcatore
 
-// Punteggi base
-const PTS_BASE         = 1;
-const PTS_JOLLY_SIMPLE = 3;
-const PTS_JOLLY_DOUBLE = 2;
-const PTS_BONUS        = 3;
+// Punteggi schedina (10 partite)
+const PTS_BASE      = 1;   // secco / doppia / speciale corretti
+const PTS_JOLLY     = 3;   // giocata base giusta sulla jolly (anche doppia)
+const PTS_BONUS     = 3;   // partita bonus designata dall'admin
+const PTS_COMBO     = 3;   // 1X2 + 1 speciale
+const PTS_TRICOMBO  = 5;   // 1X2 + 2 speciali
+const PTS_MARCATORE = 3;   // marcatore azzeccato
 
-// Punteggi nuovi (combo + personal)
-const PTS_COMBO_SCORE   = 8;
-const PTS_COMBO_COMBO   = 5;
-const PTS_COMBO_SCORER  = 3;
-const PTS_PERSONAL      = 3;
+// Box stagionali (a parte, legati alla scelta unica squadra/giocatore)
+const PTS_COMBO_SCORE   = 8;  // risultato esatto (box squadra)
+const PTS_COMBO_COMBO   = 5;  // combo box squadra
+const PTS_COMBO_SCORER  = 3;  // marcatore box squadra
+const PTS_PERSONAL      = 3;  // gol del giocatore stagionale
+
+// Etichette speciali
+const SPECIAL_LABEL = {
+  GG:'GG', NG:'NG', PARI:'PARI', DISPARI:'DISPARI',
+  U15:'U1.5', O15:'O1.5', U25:'U2.5', O25:'O2.5', U35:'U3.5', O35:'O3.5'
+};
 
 const STORAGE_KEY = 'pron_v1';
 
@@ -786,20 +797,14 @@ function renderSchedina() {
   const punteggi  = sch.punteggi  || {};
   const myScore   = punteggi[uid];
 
-  // Trova avversario
+  // Avversario: schedina "al buio" — si scopre solo a risultati usciti
   const calRound  = S.calendario.find(r => r.round === info.round);
   let oppUid = null;
   if (calRound) {
     const m = calRound.matches.find(m => m.home === uid || m.away === uid);
     oppUid = m ? (m.home === uid ? m.away : m.home) : null;
   }
-  const oppPreds    = oppUid ? sch.predictions?.[oppUid] : null;
-  const oppSubmitted = !!oppPreds?.submittedAt;
-  const oppScore    = oppUid ? punteggi[oppUid] : null;
-
-  if (!submitted && !expired && Object.keys(draft.preds).length === 0 && !draft.jolly) {
-    draft = { preds: {}, jolly: null };
-  }
+  const oppScore = oppUid ? punteggi[oppUid] : null;
 
   const canSubmit = !submitted && !expired;
 
@@ -813,14 +818,9 @@ function renderSchedina() {
         <span class="sch-status ${info.status}">${statusLabel(info.status)}</span>
         ${!expired ? `<span class="sch-deadline-badge">⏰ ${fmtDateFull(info.deadline)}</span>` : ''}
       </div>
-      ${oppUid ? `
-        <div class="sch-matchup">
-          <span class="matchup-vs">VS</span>
-          <span class="matchup-opp">${esc(S.parti[oppUid]?.nome || 'Avversario')}</span>
-          ${oppSubmitted
-            ? '<span class="matchup-submitted">✓ Pronosticato</span>'
-            : '<span class="matchup-waiting">⏳ In attesa</span>'}
-        </div>` : ''}
+      <div class="sch-matchup">
+        <span class="matchup-vs">🕶️ Schedina al buio — l'avversario si scopre a risultati usciti</span>
+      </div>
     </div>`;
 
   // Banner scelta stagionale
@@ -840,18 +840,18 @@ function renderSchedina() {
 
   // Contatori draft
   if (canSubmit) {
-    const nSP = countType('SP');
-    const nDC = countType('DC');
+    const nDC = countKind('double');
+    const nSP = countKind('special');
+    const nCB = nComboUsed();
+    const nMA = countKind('marcatore');
     html += `
       <div class="submission-counters">
-        <span class="counter ${nSP > MAX_SPECIAL ? 'over' : nSP > 0 ? 'ok' : ''}">
-          Speciali: ${nSP}/${MAX_SPECIAL}
-        </span>
-        <span class="counter ${nDC > MAX_DOUBLE ? 'over' : nDC > 0 ? 'ok' : ''}">
-          Doppia: ${nDC}/${MAX_DOUBLE}
-        </span>
+        <span class="counter ${nDC>0?'ok':''}">Doppia: ${nDC}/${MAX_DOUBLE}</span>
+        <span class="counter ${nSP>0?'ok':''}">Speciale: ${nSP}/${MAX_SPECIAL}</span>
+        <span class="counter ${nCB>0?'ok':''}">Combo/Tri: ${nCB}/${MAX_COMBO}</span>
+        <span class="counter ${nMA>0?'ok':''}">Marcatore: ${nMA}/${MAX_MARCATORE}</span>
         ${draft.jolly
-          ? `<span class="counter ok">⭐ Jolly: ${matchLabel(matches.find(m=>m.id===draft.jolly))}</span>`
+          ? `<span class="counter ok">⭐ Jolly: ${esc(matchLabel(matches.find(m=>m.id===draft.jolly)))}</span>`
           : `<span class="counter warn">⭐ Jolly: non selezionata</span>`}
       </div>`;
   }
@@ -860,14 +860,12 @@ function renderSchedina() {
   html += `<div class="matches-list">`;
 
   matches.forEach(match => {
-    const isBonus   = match.id === info.bonusMatchId;
-    const res       = risultati[match.id];
-    const predType  = submitted ? myPreds.predictions?.[match.id] : draft.preds[match.id];
-    const isJolly   = submitted ? myPreds.jolly === match.id : draft.jolly === match.id;
-    const oppType   = oppSubmitted ? oppPreds.predictions?.[match.id] : null;
-    const oppIsJolly = oppSubmitted && oppPreds.jolly === match.id;
-    const correct   = (res && predType !== undefined) ? checkPred(predType, res, threshold) : null;
-    const pts       = myScore?.breakdown?.[match.id]?.points;
+    const isBonus = match.id === info.bonusMatchId;
+    const res     = risultati[match.id];
+    const p       = submitted ? myPreds.predictions?.[match.id] : draft.preds[match.id];
+    const isJolly = submitted ? myPreds.jolly === match.id : draft.jolly === match.id;
+    const correct = (res && playKind(p) !== 'none') ? playCorrect(p, res) : null;
+    const pts     = myScore?.breakdown?.[match.id]?.points;
 
     // Badge marcatore personale (il punteggio è gestito nel box "Gol del tuo giocatore")
     let personalBadge = '';
@@ -900,20 +898,11 @@ function renderSchedina() {
           </div>
         </div>`;
 
-    if (oppSubmitted) {
-      html += `
-        <div class="opp-pred">
-          <span class="opp-pred-label">${esc(S.parti[oppUid]?.nome)}:</span>
-          <span class="pred-badge">${predLabel(oppType)}</span>
-          ${oppIsJolly ? `<span class="badge-jolly" style="padding:.05rem .4rem;font-size:.68rem">⭐</span>` : ''}
-        </div>`;
-    }
-
     if (canSubmit) {
-      html += buildPredButtons(match.id, info.bonusMatchId, threshold, oppPreds, oppSubmitted);
-      html += buildJollyToggle(match.id, info.bonusMatchId, oppIsJolly && oppSubmitted);
+      html += buildPlayControls(match, info.bonusMatchId);
+      html += buildJollyToggle(match.id, info.bonusMatchId);
     } else {
-      html += buildPredDisplay(predType, correct, pts, isJolly, isBonus);
+      html += buildPredDisplay(p, correct, pts);
     }
 
     html += `</div>`;
@@ -1435,57 +1424,108 @@ function buildPersonalGoalSection(matches, submitted, sch) {
 /* ══════════════════════════════════════════════════════
    BOTTONI PREDICTION
 ══════════════════════════════════════════════════════ */
-function buildPredButtons(matchId, bonusId, threshold, oppPreds, oppSubmitted) {
-  const btns = [
-    { type:'1',  label:'1',  grp:'S'  },
-    { type:'X',  label:'X',  grp:'S'  },
-    { type:'2',  label:'2',  grp:'S'  },
-    { type:'GG', label:'GG', grp:'SP' },
-    { type:'NG', label:'NG', grp:'SP' },
-    { type:'U',  label:`U${threshold}`, grp:'SP' },
-    { type:'O',  label:`O${threshold}`, grp:'SP' },
-    { type:'1X', label:'1X', grp:'DC' },
-    { type:'X2', label:'X2', grp:'DC' },
-    { type:'12', label:'12', grp:'DC' }
-  ];
+function curBonusId() { return S.schedine[S.selSchId]?.info?.bonusMatchId || null; }
 
-  return `<div class="pred-buttons">` +
-    btns.map(({ type, label, grp }) => {
-      const sel     = draft.preds[matchId] === type;
-      const blocked = isBlockedByOpp(matchId, type, oppPreds, oppSubmitted);
-      const dis     = !sel && isLimitReached(matchId, type);
-      return `<button
-        class="pred-btn ${grp} ${sel?'selected':''} ${blocked?'blocked':''}"
-        onclick="setPred('${matchId}','${type}','${bonusId}')"
-        ${dis || blocked ? 'disabled' : ''}
-        title="${blocked ? 'Già usato dall\'avversario su questa partita' : ''}"
-      >${label}</button>`;
-    }).join('') +
-  `</div>`;
+function getPlay(matchId) {
+  if (!draft.preds[matchId]) draft.preds[matchId] = { pick:null, specials:[], scorer:null };
+  if (!draft.preds[matchId].specials) draft.preds[matchId].specials = [];
+  return draft.preds[matchId];
+}
+function cleanPlay(matchId) {
+  const p = draft.preds[matchId];
+  if (p && !p.pick && !(p.specials||[]).length && !p.scorer) delete draft.preds[matchId];
+}
+function countKind(kind, exceptMatchId) {
+  return Object.entries(draft.preds)
+    .filter(([id,p]) => id !== exceptMatchId && playKind(p) === kind).length;
+}
+function nComboUsed(exceptMatchId) {
+  return countKind('combo', exceptMatchId) + countKind('tricombo', exceptMatchId);
 }
 
-function buildPredDisplay(type, correct, pts, isJolly, isBonus) {
-  if (!type) return `<div class="pred-display"><span style="color:var(--text3)">—</span></div>`;
+// UI giocate per una partita
+function buildPlayControls(match, bonusId) {
+  const matchId = match.id;
+  const p = draft.preds[matchId] || { pick:null, specials:[], scorer:null };
+  const kind = playKind(p);
+  const isJolly = draft.jolly === matchId;
+  const isBonus = matchId === bonusId;
+  const comboForbidden = isJolly || isBonus;
+
+  // Secco 1/X/2
+  const secco = SIMPLE.map(s =>
+    `<button class="pred-btn S ${p.pick===s?'selected':''}" onclick="togglePick('${matchId}','${s}')">${s}</button>`
+  ).join('');
+
+  // Doppia (max 1)
+  const doppia = DOUBLE.map(d => {
+    const sel = p.pick === d;
+    const dis = !sel && countKind('double', matchId) >= MAX_DOUBLE;
+    return `<button class="pred-btn DC ${sel?'selected':''}" ${dis?'disabled':''} onclick="togglePick('${matchId}','${d}')">${d}</button>`;
+  }).join('');
+
+  // Speciali (chip). Con un secco → combo/tricombo; da sole → speciale standalone.
+  const specialChips = SPECIAL.map(sp => {
+    const sel = (p.specials||[]).includes(sp);
+    let dis = false;
+    if (!sel) {
+      const willBeCombo = SIMPLE.includes(p.pick);
+      if (willBeCombo) {
+        if (comboForbidden || (p.specials||[]).length >= 2 || nComboUsed(matchId) >= MAX_COMBO) dis = true;
+      } else {
+        if ((p.specials||[]).length >= 1 || countKind('special', matchId) >= MAX_SPECIAL || DOUBLE.includes(p.pick)) dis = true;
+      }
+    }
+    return `<button class="pred-btn SP ${sel?'selected':''}" ${dis?'disabled':''} onclick="toggleSpecial('${matchId}','${sp}')">${SPECIAL_LABEL[sp]}</button>`;
+  }).join('');
+
+  // Marcatore (max 1) — giocatori delle due squadre
+  const players = Object.entries(S.database.giocatori || {})
+    .filter(([,g]) => g.squadraId === match.homeId || g.squadraId === match.awayId)
+    .sort((a,b)=>a[1].nome.localeCompare(b[1].nome));
+  const marcDisabled = countKind('marcatore', matchId) >= MAX_MARCATORE && !p.scorer;
+  const marcatore = players.length ? `
+    <div class="pred-marcatore">
+      <select class="scelta-select" ${marcDisabled?'disabled':''} onchange="setMarcatore('${matchId}', this.value)">
+        <option value="">⚽ Marcatore (sostituisce il pronostico)…</option>
+        ${players.map(([id,g]) => `<option value="${esc(id)}" ${p.scorer===id?'selected':''}>${esc(g.nome)} (${esc(g.squadraNome||'')})</option>`).join('')}
+      </select>
+    </div>` : '';
+
+  const kindBadge =
+      kind==='combo'     ? `<span class="counter ok">Combo +3</span>`
+    : kind==='tricombo'  ? `<span class="counter ok">Tricombo +5</span>`
+    : kind==='marcatore' ? `<span class="counter ok">Marcatore +3</span>`
+    : kind==='special'   ? `<span class="counter ok">Speciale</span>`
+    : kind==='double'    ? `<span class="counter ok">Doppia</span>` : '';
+
+  return `
+    <div class="pred-buttons">${secco}${doppia}</div>
+    <div class="pred-buttons pred-specials">${specialChips}</div>
+    ${marcatore}
+    ${kindBadge ? `<div class="pred-kind">${kindBadge}</div>` : ''}
+  `;
+}
+
+function buildPredDisplay(p, correct, pts) {
+  if (playKind(p) === 'none') return `<div class="pred-display"><span style="color:var(--text3)">—</span></div>`;
   const cls  = correct === true ? 'correct' : correct === false ? 'wrong' : '';
   const icon = correct === true ? 'check_circle' : correct === false ? 'cancel' : '';
   return `<div class="pred-display ${cls}">
-    <span class="pred-badge">${predLabel(type)}</span>
+    <span class="pred-badge">${esc(playLabel(p))}</span>
     ${pts !== undefined && pts > 0 ? `<span class="pts-badge">+${pts} pt</span>` : ''}
     ${icon ? `<span class="material-icons-round">${icon}</span>` : ''}
   </div>`;
 }
 
-function buildJollyToggle(matchId, bonusId, oppHasJolly) {
-  if (matchId === bonusId) return '';
+function buildJollyToggle(matchId, bonusId) {
+  const k = playKind(draft.preds[matchId]);
   const sel = draft.jolly === matchId;
-  if (oppHasJolly && !sel) {
-    return `<div class="jolly-toggle">
-      <button class="btn-jolly blocked" disabled>🚫 Jolly avversario</button>
-    </div>`;
+  if ((k === 'combo' || k === 'tricombo') && !sel) {
+    return `<div class="jolly-toggle"><button class="btn-jolly blocked" disabled>⭐ Jolly (non su combo)</button></div>`;
   }
   return `<div class="jolly-toggle">
-    <button class="btn-jolly ${sel ? 'selected' : ''}"
-            onclick="setJolly('${matchId}','${bonusId}')">
+    <button class="btn-jolly ${sel ? 'selected' : ''}" onclick="toggleJolly('${matchId}','${bonusId}')">
       ${sel ? '⭐ Jolly selezionata' : '☆ Imposta come Jolly'}
     </button>
   </div>`;
@@ -1494,42 +1534,59 @@ function buildJollyToggle(matchId, bonusId, oppHasJolly) {
 /* ═══════════════════════════════════════════════════════
    AZIONI PREDICTION
 ═══════════════════════════════════════════════════════ */
-function setPred(matchId, type, bonusId) {
-  if (isLimitReached(matchId, type) && draft.preds[matchId] !== type) return;
-  draft.preds[matchId] = (draft.preds[matchId] === type) ? null : type;
-  if (draft.preds[matchId] === null) delete draft.preds[matchId];
+function togglePick(matchId, sign) {
+  const p = getPlay(matchId);
+  if (p.scorer) p.scorer = null;
+  if (p.pick === sign) {
+    p.pick = null;
+  } else {
+    if (DOUBLE.includes(sign)) {
+      if (countKind('double', matchId) >= MAX_DOUBLE) { toast('Hai già usato la doppia', 'err'); return; }
+      p.specials = [];               // doppia non combinabile con speciali
+    }
+    p.pick = sign;
+  }
+  cleanPlay(matchId);
   renderSchedina();
 }
 
-function setJolly(matchId, bonusId) {
-  if (matchId === bonusId) return;
+function toggleSpecial(matchId, sp) {
+  const p = getPlay(matchId);
+  if (p.scorer) p.scorer = null;
+  if ((p.specials||[]).includes(sp)) {
+    p.specials = p.specials.filter(x => x !== sp);
+  } else {
+    if (DOUBLE.includes(p.pick)) p.pick = null;   // sgancia la doppia se combino speciali
+    const willBeCombo = SIMPLE.includes(p.pick);
+    if (willBeCombo) {
+      if (draft.jolly === matchId || matchId === curBonusId()) { toast('Niente combo su jolly o partita bonus', 'err'); return; }
+      if ((p.specials||[]).length >= 2) { toast('Max 2 speciali (tricombo)', 'err'); return; }
+      if (nComboUsed(matchId) >= MAX_COMBO) { toast('Hai già usato la combo/tricombo', 'err'); return; }
+    } else {
+      if ((p.specials||[]).length >= 1) { toast('La speciale standalone è una sola', 'err'); return; }
+      if (countKind('special', matchId) >= MAX_SPECIAL) { toast('Hai già usato la speciale', 'err'); return; }
+    }
+    p.specials = [...(p.specials||[]), sp];
+  }
+  cleanPlay(matchId);
+  renderSchedina();
+}
+
+function setMarcatore(matchId, playerId) {
+  const p = getPlay(matchId);
+  if (!playerId) { p.scorer = null; cleanPlay(matchId); renderSchedina(); return; }
+  if (countKind('marcatore', matchId) >= MAX_MARCATORE) { toast('Hai già usato il marcatore', 'err'); renderSchedina(); return; }
+  p.pick = null; p.specials = []; p.scorer = playerId;   // il marcatore sostituisce il pronostico
+  renderSchedina();
+}
+
+function toggleJolly(matchId, bonusId) {
+  if (draft.jolly !== matchId) {
+    const k = playKind(draft.preds[matchId]);
+    if (k === 'combo' || k === 'tricombo') { toast('La jolly non può stare su una combo', 'err'); return; }
+  }
   draft.jolly = (draft.jolly === matchId) ? null : matchId;
   renderSchedina();
-}
-
-function isBlockedByOpp(matchId, type, oppPreds, oppSubmitted) {
-  if (!oppSubmitted || SIMPLE.includes(type)) return false;
-  return oppPreds?.predictions?.[matchId] === type;
-}
-
-function isLimitReached(matchId, type) {
-  if (SIMPLE.includes(type)) return false;
-  const isSP = SPECIAL.includes(type);
-  const isDC = DOUBLE.includes(type);
-  const curType = draft.preds[matchId];
-
-  const spOther = Object.entries(draft.preds).filter(([id,t]) => SPECIAL.includes(t) && id !== matchId).length;
-  const dcOther = Object.entries(draft.preds).filter(([id,t]) => DOUBLE.includes(t) && id !== matchId).length;
-
-  if (isSP && spOther >= MAX_SPECIAL && !SPECIAL.includes(curType)) return true;
-  if (isDC && dcOther >= MAX_DOUBLE  && !DOUBLE.includes(curType))  return true;
-  return false;
-}
-
-function countType(grp) {
-  if (grp === 'SP') return Object.values(draft.preds).filter(t => SPECIAL.includes(t)).length;
-  if (grp === 'DC') return Object.values(draft.preds).filter(t => DOUBLE.includes(t)).length;
-  return 0;
 }
 
 async function submitPredictions() {
@@ -1540,44 +1597,9 @@ async function submitPredictions() {
   const errs = validateDraft(info, sch);
   if (errs.length) { toast(errs[0], 'err', 5000); return; }
 
-  // Avversario diretto di questa giornata (se esiste)
-  const calRound = S.calendario.find(r => r.round === info.round);
-  let oppUid = null;
-  if (calRound) {
-    const m = calRound.matches.find(m => m.home === uid || m.away === uid);
-    oppUid = m ? (m.home === uid ? m.away : m.home) : null;
-  }
-
-  // Pre-check veloce contro i pronostici già inviati dall'avversario (UX)
-  if (oppUid) {
-    const oppPreds = sch.predictions?.[oppUid];
-    if (oppPreds?.submittedAt) {
-      const errs2 = validateVsOpponent(info, oppPreds);
-      if (errs2.length) { toast(errs2[0], 'err', 5000); return; }
-    }
-  }
-
+  // Schedina "al buio": nessun controllo/anti-specchio contro l'avversario.
   loading(true);
   try {
-    // Prenotazione atomica della jolly per la coppia: se due avversari
-    // inviano nello stesso istante, la transazione serializza i due invii
-    // e impedisce che finiscano con la stessa jolly (fix race condition).
-    if (oppUid && draft.jolly) {
-      const pairKey = [uid, oppUid].sort().join('_');
-      const lockRef = db.ref(`pronostici/leghe/${S.user.legaId}/jolly/${info.round}/${pairKey}`);
-      const tx = await lockRef.transaction(cur => {
-        cur = cur || {};
-        if (cur[oppUid] && cur[oppUid] === draft.jolly) return; // conflitto → abort
-        cur[uid] = draft.jolly;
-        return cur;
-      });
-      if (!tx.committed) {
-        loading(false);
-        const mm = (info.matches || []).find(x => x.id === draft.jolly);
-        return toast(`L'avversario ha già scelto questa jolly (${esc(mm?.home||'')} vs ${esc(mm?.away||'')}) — scegline un'altra`, 'err', 5000);
-      }
-    }
-
     const now = Date.now();
 
     // Schedina + combo vengono inviate insieme in un unico update atomico.
@@ -1619,40 +1641,24 @@ function validateDraft(info, sch) {
   const errs = [];
   const matches = info.matches || [];
 
-  const missing = matches.filter(m => !draft.preds[m.id]);
+  const missing = matches.filter(m => playKind(draft.preds[m.id]) === 'none');
   if (missing.length) errs.push(`Pronostica tutte le ${matches.length} partite (mancano ${missing.length})`);
 
-  if (!draft.jolly) errs.push('Seleziona la tua partita jolly (☆)');
+  // Jolly è opzionale; se presente non può stare su una combo/tricombo
+  const jollyKind = playKind(draft.preds[draft.jolly]);
+  if (draft.jolly && (jollyKind === 'combo' || jollyKind === 'tricombo'))
+    errs.push('La jolly non può stare su una combo/tricombo');
 
-  if (draft.jolly && draft.jolly === info.bonusMatchId)
-    errs.push('La jolly non può coincidere con la partita bonus 🔥');
-
-  const nSP = countType('SP');
-  const nDC = countType('DC');
-  if (nSP > MAX_SPECIAL) errs.push(`Massimo ${MAX_SPECIAL} giocate speciali (hai ${nSP})`);
-  if (nDC > MAX_DOUBLE)  errs.push(`Massimo ${MAX_DOUBLE} doppia chance (hai ${nDC})`);
+  const nDC = countKind('double');
+  const nSP = countKind('special');
+  const nCB = nComboUsed();
+  const nMA = countKind('marcatore');
+  if (nDC > MAX_DOUBLE)    errs.push(`Massimo ${MAX_DOUBLE} doppia (hai ${nDC})`);
+  if (nSP > MAX_SPECIAL)   errs.push(`Massimo ${MAX_SPECIAL} speciale (hai ${nSP})`);
+  if (nCB > MAX_COMBO)     errs.push(`Massimo ${MAX_COMBO} combo/tricombo (hai ${nCB})`);
+  if (nMA > MAX_MARCATORE) errs.push(`Massimo ${MAX_MARCATORE} marcatore (hai ${nMA})`);
 
   if (Date.now() > (info.deadline || 0)) errs.push('Deadline scaduta');
-
-  return errs;
-}
-
-function validateVsOpponent(info, oppPreds) {
-  const errs = [];
-
-  if (draft.jolly && draft.jolly === oppPreds.jolly) {
-    const m = (info.matches || []).find(x => x.id === draft.jolly);
-    errs.push(`L'avversario ha già questa jolly (${esc(m?.home||'')} vs ${esc(m?.away||'')}) — scegline un'altra`);
-  }
-
-  for (const [matchId, type] of Object.entries(draft.preds)) {
-    if (SIMPLE.includes(type)) continue;
-    if (oppPreds.predictions?.[matchId] === type) {
-      const m = (info.matches || []).find(x => x.id === matchId);
-      errs.push(`${esc(m?.home||'Partita')} vs ${esc(m?.away||'')}: stessa giocata (${predLabel(type)}) dell'avversario`);
-      break;
-    }
-  }
 
   return errs;
 }
@@ -1683,10 +1689,75 @@ function checkPred(type, res, threshold) {
     case '12': return r === '1' || r === '2';
     case 'GG': return gg;
     case 'NG': return !gg;
-    case 'U':  return tot < threshold;
+    case 'U':  return tot < threshold;   // usato dal box combo stagionale (soglia admin)
     case 'O':  return tot > threshold;
+    case 'PARI':    return tot % 2 === 0;
+    case 'DISPARI': return tot % 2 === 1;
+    case 'U15': return tot < 1.5;
+    case 'O15': return tot > 1.5;
+    case 'U25': return tot < 2.5;
+    case 'O25': return tot > 2.5;
+    case 'U35': return tot < 3.5;
+    case 'O35': return tot > 3.5;
     default:   return false;
   }
+}
+
+/* ═══════════════════════════════════════════════════════
+   GIOCATA PER-PARTITA (modello nuovo)
+   p = { pick, specials:[], scorer } — kind derivato
+═══════════════════════════════════════════════════════ */
+function playKind(p) {
+  if (!p) return 'none';
+  if (p.scorer) return 'marcatore';
+  if (DOUBLE.includes(p.pick)) return 'double';
+  const nSp = (p.specials || []).length;
+  if (SIMPLE.includes(p.pick) && nSp > 0) return nSp >= 2 ? 'tricombo' : 'combo';
+  if (SIMPLE.includes(p.pick)) return 'simple';
+  if (nSp === 1) return 'special';
+  return 'none';
+}
+
+function playCorrect(p, res) {
+  if (!p || !res) return null;
+  const kind = playKind(p);
+  switch (kind) {
+    case 'marcatore': return (res.scorers || []).includes(p.scorer);
+    case 'simple':
+    case 'double':    return checkPred(p.pick, res);
+    case 'special':   return checkPred(p.specials[0], res);
+    case 'combo':
+    case 'tricombo':  return checkPred(p.pick, res) && (p.specials || []).every(sp => checkPred(sp, res));
+    default:          return null;
+  }
+}
+
+// Punti della giocata (isJolly/isBonus valgono solo per secco/doppia/speciale)
+function playPoints(p, res, isJolly, isBonus) {
+  const kind = playKind(p);
+  const ok = playCorrect(p, res);
+  if (!ok) return 0;
+  switch (kind) {
+    case 'marcatore': return PTS_MARCATORE;
+    case 'combo':     return PTS_COMBO;
+    case 'tricombo':  return PTS_TRICOMBO;
+    case 'simple':
+    case 'double':
+    case 'special':   return (isJolly || isBonus) ? PTS_JOLLY : PTS_BASE;
+    default:          return 0;
+  }
+}
+
+// Etichetta compatta della giocata (per display)
+function playLabel(p) {
+  if (!p) return '—';
+  const kind = playKind(p);
+  if (kind === 'marcatore') return '⚽ ' + (S.database.giocatori?.[p.scorer]?.nome || 'Marcatore');
+  if (kind === 'combo' || kind === 'tricombo')
+    return p.pick + '+' + (p.specials || []).map(sp => SPECIAL_LABEL[sp] || sp).join('+');
+  if (kind === 'special') return SPECIAL_LABEL[p.specials[0]] || p.specials[0];
+  if (kind === 'simple' || kind === 'double') return p.pick;
+  return '—';
 }
 
 function calcScore(userId, schId) {
@@ -1702,27 +1773,19 @@ function calcScore(userId, schId) {
   const breakdown = {};
 
   (info.matches || []).forEach(match => {
-    const type   = pred.predictions?.[match.id];
+    const p      = pred.predictions?.[match.id];
     const result = risultati[match.id];
-    if (!type) return;
+    if (!p || playKind(p) === 'none') return;
 
-    if (!result) { breakdown[match.id] = { type, points: 0, correct: null }; return; }
+    if (!result) { breakdown[match.id] = { p, points: 0, correct: null }; return; }
 
-    const correct = checkPred(type, result, thr);
-    let points = 0;
-
-    if (correct) {
-      if (match.id === pred.jolly) {
-        points = DOUBLE.includes(type) ? PTS_JOLLY_DOUBLE : PTS_JOLLY_SIMPLE;
-      } else if (match.id === info.bonusMatchId) {
-        points = PTS_BONUS;
-      } else {
-        points = PTS_BASE;
-      }
-    }
+    const isJolly = match.id === pred.jolly;
+    const isBonus = match.id === info.bonusMatchId;
+    const correct = playCorrect(p, result);
+    const points  = playPoints(p, result, isJolly, isBonus);
 
     total += points;
-    breakdown[match.id] = { type, points, correct };
+    breakdown[match.id] = { p, points, correct };
   });
 
   // Combo
