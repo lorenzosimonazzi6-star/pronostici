@@ -1112,7 +1112,9 @@ function renderProfilo() {
       </div>
       <div class="form-group" style="margin-bottom:.5rem">
         <label>Giocatore</label>
-        <select id="scelta-giocatore" class="scelta-select">
+        <input type="text" id="scelta-gio-search" class="scelta-select" style="margin-bottom:.4rem"
+               placeholder="🔎 Cerca per nome…" oninput="refreshSceltaGiocatori()">
+        <select id="scelta-giocatore" class="scelta-select" size="8">
           <option value="">— Scegli giocatore —</option>
         </select>
       </div>
@@ -1164,6 +1166,8 @@ function onSceltaCompChange(comp) {
     squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
   const fruolo = document.getElementById('scelta-fruolo');
   if (fruolo) fruolo.value = '';
+  const gsearch = document.getElementById('scelta-gio-search');
+  if (gsearch) gsearch.value = '';
   if (gblock) gblock.style.display = '';
   refreshSceltaGiocatori();
 }
@@ -1176,13 +1180,17 @@ function onSceltaSquadraChange() {
   refreshSceltaGiocatori();
 }
 
-// Ricostruisce la lista giocatori filtrata per competizione + squadra + ruolo
+// Ricostruisce la lista giocatori filtrata per competizione + squadra + ruolo + testo di ricerca
 function refreshSceltaGiocatori() {
   const comp   = document.getElementById('scelta-comp')?.value || '';
   const fsq    = document.getElementById('scelta-fsquadra')?.value || '';
   const fruolo = document.getElementById('scelta-fruolo')?.value || '';
   const sel    = document.getElementById('scelta-giocatore');
   if (!sel) return;
+  const norm = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
+    .replace(/ð/g,'d').replace(/þ/g,'th').replace(/ø/g,'o').replace(/ł/g,'l')
+    .replace(/æ/g,'ae').replace(/œ/g,'oe').replace(/ı/g,'i').replace(/ß/g,'ss');
+  const q = norm(document.getElementById('scelta-gio-search')?.value || '').trim();
   const teamsInComp = new Set(
     Object.entries(S.database.squadre)
       .filter(([, s]) => s.competizione === comp)
@@ -1193,6 +1201,7 @@ function refreshSceltaGiocatori() {
     .filter(([, g]) => teamsInComp.has(g.squadraId))
     .filter(([, g]) => !fsq || g.squadraId === fsq)
     .filter(([, g]) => !fruolo || g.ruolo === fruolo)
+    .filter(([, g]) => !q || norm(g.nome).includes(q))
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
   sel.innerHTML = '<option value="">— Scegli giocatore —</option>' +
     giocatori.map(([id, g]) => {
