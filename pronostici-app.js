@@ -2385,7 +2385,15 @@ function buildResultForm(schId) {
           </div>` : ''}
         </div>`;
     }).join('')}
+    <div class="form-group" style="margin-top:.6rem">
+      <label>📥 Importa risultati da JSON (SofaScore)</label>
+      <textarea id="import-json-${schId}" class="inp-team" style="width:100%;min-height:64px;font-family:monospace;font-size:.75rem"
+        placeholder='Incolla il JSON dei risultati generato da SofaScore'></textarea>
+    </div>
     <div class="admin-actions">
+      <button class="btn-secondary" onclick="importResults('${schId}')">
+        <span class="material-icons-round">download</span> Importa da JSON
+      </button>
       <button class="btn-secondary" onclick="saveResults('${schId}')">
         <span class="material-icons-round">save</span> Salva Risultati
       </button>
@@ -2421,48 +2429,63 @@ function parseCsvLine(line, delim) {
   return out;
 }
 
+// Parsing del CSV database: BOM + separatore automatico + colonne da header
+// (Competizione, Squadra, IdSquadra, Giocatore, IdGiocatore, Ruolo). Retrocompatibile.
+function parseDbCsv(rawText) {
+  const squadre = {}, giocatori = {};
+  const text = (rawText || '').replace(/^﻿/, '');
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return { squadre, giocatori };
+
+  const header = lines[0];
+  const counts = { ';': header.split(';').length, ',': header.split(',').length, '\t': header.split('\t').length };
+  const delim = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+
+  const hnorm = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').trim().toLowerCase().replace(/\s+/g,'');
+  const cols = parseCsvLine(header, delim).map(hnorm);
+  const findCol = names => { for (const n of names){ const i = cols.indexOf(n); if (i >= 0) return i; } return -1; };
+  const iComp  = findCol(['competizione','competition']);
+  const iSq    = findCol(['squadra','team']);
+  const iSqId  = findCol(['idsquadra','squadraid','idteam','teamid']);
+  const iGio   = findCol(['giocatore','player','nome']);
+  const iGioId = findCol(['idgiocatore','giocatoreid','idplayer','playerid']);
+  const iRuolo = findCol(['ruolo','role']);
+  const useHeader = iSq >= 0 && iGio >= 0;
+
+  for (const line of lines.slice(1)) {
+    const parts = parseCsvLine(line, delim);
+    const at = (i, fb) => ((i >= 0 ? parts[i] : (fb != null ? parts[fb] : '')) || '').trim();
+    const competizione = useHeader ? at(iComp, 0) : (parts[0] || '').trim();
+    const squadraNome  = useHeader ? at(iSq, 1)   : (parts[1] || '').trim();
+    const squadraSofa  = useHeader ? at(iSqId)    : '';
+    const giocNome     = useHeader ? at(iGio, 2)  : (parts[2] || '').trim();
+    const giocSofa     = useHeader ? at(iGioId)   : '';
+    const ruolo        = useHeader ? at(iRuolo, 3): (parts[3] || '').trim();
+
+    if (!squadraNome) continue;
+    const sqId = toSlug(squadraNome);
+    if (!squadre[sqId]) {
+      squadre[sqId] = { nome: squadraNome, competizione };
+      if (squadraSofa) squadre[sqId].sofaId = squadraSofa;
+    }
+    if (giocNome) {
+      const gioId = giocSofa || (toSlug(giocNome) + '_' + sqId);   // chiave = ID SofaScore se presente
+      if (!giocatori[gioId]) {
+        giocatori[gioId] = { nome: giocNome, squadraId: sqId, squadraNome, ruolo };
+        if (giocSofa) giocatori[gioId].sofaId = giocSofa;
+      }
+    }
+  }
+  return { squadre, giocatori };
+}
+
 async function uploadDatabase() {
   if (!S.isSuperadmin) return toast('Solo il superadmin può caricare il database globale', 'err');
   const input = document.getElementById('db-csv-input');
   if (!input?.files?.length) return toast('Seleziona un file CSV', 'err');
   const file = input.files[0];
 
-  const text = (await file.text()).replace(/^﻿/, '');   // rimuove il BOM
-  const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if (!lines.length) return toast('File CSV vuoto', 'err');
-
-  // Rileva automaticamente il separatore dall'header (; , o tab)
-  const header = lines[0];
-  const counts = { ';': header.split(';').length, ',': header.split(',').length, '\t': header.split('\t').length };
-  const delim = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
-
-  // Salta header
-  const rows = lines.slice(1);
-  const squadreMap = {};
-  const gioMap     = {};
-
-  for (const line of rows) {
-    const parts = parseCsvLine(line, delim);
-    const competizione = (parts[0] || '').trim();
-    const squadraNome  = (parts[1] || '').trim();
-    const giocNome     = (parts[2] || '').trim();
-    const ruolo        = (parts[3] || '').trim();
-
-    if (!squadraNome) continue;
-
-    const sqId = toSlug(squadraNome);
-    if (!squadreMap[sqId]) {
-      squadreMap[sqId] = { nome: squadraNome, competizione };
-    }
-
-    if (giocNome) {
-      const gioId = toSlug(giocNome) + '_' + sqId;
-      if (!gioMap[gioId]) {
-        gioMap[gioId] = { nome: giocNome, squadraId: sqId, squadraNome, ruolo };
-      }
-    }
-  }
-
+  const { squadre: squadreMap, giocatori: gioMap } = parseDbCsv(await file.text());
   const nSq  = Object.keys(squadreMap).length;
   const nGio = Object.keys(gioMap).length;
 
@@ -2628,6 +2651,49 @@ async function saveResults(schId) {
     toast('Risultati salvati', 'ok');
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+// Import assistito: abbina le partite per ID squadra SofaScore e i marcatori per ID giocatore
+async function importResults(schId) {
+  if (!S.user?.legaId) return;
+  const ta = document.getElementById('import-json-' + schId);
+  let data;
+  try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
+  if (!Array.isArray(data)) return toast('Il JSON deve essere un array di partite', 'err');
+
+  const sch = S.schedine[schId];
+  const matches = sch?.info?.matches || [];
+  const risultati = { ...(sch?.risultati || {}) };
+  let applied = 0; const nonAbb = [];
+
+  for (const m of matches) {
+    const hSofa = S.database.squadre[m.homeId]?.sofaId;
+    const aSofa = S.database.squadre[m.awayId]?.sofaId;
+    const e = data.find(x => hSofa && aSofa &&
+      String(x.homeSofaId) === String(hSofa) && String(x.awaySofaId) === String(aSofa));
+    if (!e) { nonAbb.push(`${m.home}-${m.away}`); continue; }
+    const h = Number(e.homeGoals), a = Number(e.awayGoals);
+    if (isNaN(h) || isNaN(a)) { nonAbb.push(`${m.home}-${m.away}`); continue; }
+    // marcatori: tieni solo gli ID presenti nel DB (chiave = ID SofaScore)
+    const scorers = (e.scorers || []).map(String).filter(id => S.database.giocatori[id]);
+    risultati[m.id] = {
+      homeGoals: h, awayGoals: a,
+      result: h > a ? '1' : h < a ? '2' : 'X',
+      gg: h > 0 && a > 0, totalGoals: h + a, scorers
+    };
+    applied++;
+  }
+
+  if (!applied) return toast('Nessuna partita abbinata — verifica gli ID squadra nel DB', 'err', 6000);
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/schedine/${schId}/risultati`).set(risultati);
+    toast(`✅ ${applied}/${matches.length} risultati importati${nonAbb.length ? ` · non abbinate: ${nonAbb.join(', ')}` : ''}`, 'ok', 7000);
+  } catch(e) {
+    toast('Errore import: ' + e.message, 'err');
   } finally {
     loading(false);
   }
