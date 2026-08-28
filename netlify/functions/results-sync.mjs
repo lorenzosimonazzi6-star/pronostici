@@ -18,7 +18,33 @@
 
 import crypto from 'node:crypto';
 
-export const config = { schedule: '0 3 * * *' }; // ogni giorno 03:00 UTC (~04/05 CET)
+// Mer/Gio/Ven alle 00:00 UTC (= 01:00 CET / 02:00 CEST): recepisce le partite del
+// giorno prima (Champions/Europa mar-mer, Europa/Conference gio).
+export const config = { schedule: '0 0 * * 3,4,5' };
+
+// Date (fuso Europe/Rome) in cui si giocano le partite della fase campionato: la
+// sync lavora solo il giorno DOPO una di queste (imposta SYNC_FORCE=1 per forzare).
+const PLAY_DATES = new Set([
+  '2026-09-08', '2026-09-09', '2026-09-10',   // 1ª giornata
+  '2026-10-13', '2026-10-14',                 // 2ª
+  '2026-10-20', '2026-10-21',                 // 3ª
+  '2026-11-03', '2026-11-04',                 // 4ª
+  '2026-11-24', '2026-11-25',                 // 5ª
+  '2026-12-08', '2026-12-09',                 // 6ª
+  '2027-01-19', '2027-01-20',                 // 7ª
+  '2027-01-27'                                // 8ª
+]);
+function romeDate(ms) {
+  const p = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date(ms));
+  const g = t => p.find(x => x.type === t).value;
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+function yesterdayRome(now) {
+  const today = romeDate(now);
+  return romeDate(new Date(`${today}T12:00:00Z`).getTime() - 24 * 3600 * 1000);
+}
 
 const RAPID_HOST = 'sofascore.p.rapidapi.com';
 const RAPID_KEY  = process.env.RAPIDAPI_KEY;
@@ -188,12 +214,20 @@ export default async function handler() {
     return new Response('missing env', { status: 500 });
   }
 
+  const now = Date.now();
+  // Attiva solo il giorno dopo una giornata di gioco (salvo SYNC_FORCE=1).
+  const yest = yesterdayRome(now);
+  if (process.env.SYNC_FORCE !== '1' && !PLAY_DATES.has(yest)) {
+    const m = `results-sync: nessuna giornata giocata il ${yest} — skip`;
+    console.log(m);
+    return new Response(m);
+  }
+
   const [leghe, database] = await Promise.all([
     dbGet('pronostici/leghe'),
     dbGet('pronostici/database')
   ]);
   const db = { squadre: database?.squadre || {}, giocatori: database?.giocatori || {} };
-  const now = Date.now();
   const cutoff = now - RESULT_DELAY_H * 3600 * 1000;
 
   let fixturesClosed = 0, bombersUpdated = 0;

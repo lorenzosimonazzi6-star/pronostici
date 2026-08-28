@@ -1,7 +1,15 @@
 # Recupero automatico risultati da SofaScore
 
-La Netlify Function `netlify/functions/results-sync.mjs` gira **ogni giorno alle 03:00 UTC**
-e, per ogni lega:
+La Netlify Function `netlify/functions/results-sync.mjs` gira **mercoledì, giovedì e
+venerdì alle 00:00 UTC** (= 01:00 CET / 02:00 CEST) e recepisce le partite del **giorno
+precedente** (Champions/Europa martedì e mercoledì, Europa/Conference giovedì).
+
+Si attiva **solo il giorno dopo una giornata di gioco**: il file contiene l'elenco delle
+date della fase campionato (`PLAY_DATES`) e, se "ieri" non è fra queste, esce subito senza
+fare nulla. Fuori dalle giornate quindi non tocca né SofaScore né il database. Per forzare
+comunque l'esecuzione (test / recuperi) imposta l'env `SYNC_FORCE=1`.
+
+Per ogni lega:
 
 1. recepisce da SofaScore i **risultati + marcatori** delle partite già iniziate
    (da ≥ 3 ore) e non ancora chiuse → scrive `homeGoals/awayGoals/scorers/status='finished'`;
@@ -47,23 +55,30 @@ Netlify → **Site settings → Environment variables**:
 | `FIREBASE_DB_URL` | *(opzionale)* URL del Realtime Database — default già impostato |
 | `EURO_TOURNAMENTS` | *(opzionale)* id competizioni, default `7,679,17015` (Champions, Europa, Conference) |
 | `RESULT_DELAY_H` | *(opzionale)* ore dopo il kickoff prima di leggere il risultato, default `3` |
+| `SYNC_FORCE` | *(opzionale)* `1` per eseguire ignorando la guardia sulle date (test/recuperi) |
 
 ## 4. Deploy e schedulazione
 
 La function non ha dipendenze npm. Al deploy Netlify registra la Scheduled Function
-(lo schedule `0 3 * * *` è dichiarato nel file). Verifica in Netlify → **Functions**
-che `results-sync` compaia con il badge *Scheduled*.
+(lo schedule `0 0 * * 3,4,5` — mer/gio/ven — è dichiarato nel file). Verifica in Netlify →
+**Functions** che `results-sync` compaia con il badge *Scheduled*.
+
+> **Date di gioco.** L'elenco `PLAY_DATES` in cima al file copre la stagione 2026/27. Se il
+> calendario cambia (rinvii, nuove giornate) aggiorna quelle date. Per un recupero fuori
+> finestra puoi lanciare la function con `SYNC_FORCE=1` impostata.
 
 ## 5. Test manuale (consigliato prima di fidarsi del cron)
 
-Con la [Netlify CLI](https://docs.netlify.com/cli/get-started/):
+Imposta temporaneamente `SYNC_FORCE=1` (così non aspetta una data di gioco), poi con la
+[Netlify CLI](https://docs.netlify.com/cli/get-started/):
 
 ```bash
 netlify functions:invoke results-sync
 ```
 
 Oppure dal pannello Netlify → Functions → `results-sync` → **Run**.
-Controlla i log: `results-sync ok: N partite chiuse, M bomber aggiornati`.
+Controlla i log: `results-sync ok: N partite chiuse, M bomber aggiornati`
+(oppure `nessuna giornata giocata il … — skip` se la guardia è attiva e non è forzata).
 
 ## Note
 
