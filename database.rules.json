@@ -86,6 +86,17 @@
             }
           },
 
+          "fixtures": {
+            "$fxId": {
+              ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
+              "preds": {
+                "$puid": {
+                  ".write": "auth != null && $puid === auth.uid && !data.exists() && now < root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/kickoff').val()"
+                }
+              }
+            }
+          },
+
           "scelteLocks": {
             "squadre": {
               "$sqId": {

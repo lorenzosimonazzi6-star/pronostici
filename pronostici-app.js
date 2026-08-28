@@ -76,11 +76,13 @@ let S = {
   selSchId  : null,
   database        : { squadre: {}, giocatori: {} },
   scelteStagionali: {},
-  miaScelta       : null
+  miaScelta       : null,
+  fixtures        : {}     // partite europee: { $id: {homeSofaId,awaySofaId,home,away,kickoff,competizione,status,homeGoals,awayGoals,scorers} }
 };
 
-// Draft locale — non inviato
+// Draft locale — schedina (legacy) e box "La mia squadra"
 let draft = { preds: {}, jolly: null };
+let draftBox = { pick: null, specials: [], esattoH: null, esattoA: null, marcatore: null };
 
 // Draft combo
 let draftCombo = { matchId: null, scoreHome: null, scoreAway: null, result: null, ggng: null, ou: null, goalscorerId: null };
@@ -608,6 +610,14 @@ function loadLega(legaId) {
     if (S.tab === 'admin')      renderAdmin();
   });
 
+  // ── Fixtures (partite europee) ──
+  _on(`pronostici/leghe/${legaId}/fixtures`, snap => {
+    S.fixtures = snap.val() || {};
+    if (S.tab === 'schedina')   renderMiaSquadra();
+    if (S.tab === 'classifica') renderClassifica();
+    if (S.tab === 'admin')      renderAdmin();
+  });
+
   // ── Calendario ──
   _on(`pronostici/leghe/${legaId}/calendario`, snap => {
     const raw = snap.val() || {};
@@ -716,9 +726,8 @@ function showTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === `tab-${tab}`));
 
-  if (tab === 'schedina')   renderSchedina();
+  if (tab === 'schedina')   renderMiaSquadra();
   if (tab === 'classifica') renderClassifica();
-  if (tab === 'calendario') renderCalendario(curCalView());
   if (tab === 'admin')      renderAdmin();
   if (tab === 'profilo')    renderProfilo();
 }
@@ -757,7 +766,169 @@ function curCalView() {
 }
 
 /* ═══════════════════════════════════════════════════════
-   RENDER SCHEDINA
+   LA MIA SQUADRA (europea) — box pronostico partita
+═══════════════════════════════════════════════════════ */
+function myTeamSofaId() {
+  if (!S.miaScelta) return null;
+  return S.database.squadre?.[S.miaScelta.squadraId]?.sofaId || null;
+}
+
+// giocatori di un club dato il suo id SofaScore (squadre chiaviate per slug, con .sofaId)
+function playersOfSofaTeam(sofaId) {
+  if (!sofaId) return [];
+  const slug = Object.entries(S.database.squadre).find(([, s]) => String(s.sofaId) === String(sofaId))?.[0];
+  if (!slug) return [];
+  return Object.entries(S.database.giocatori || {})
+    .filter(([, g]) => g.squadraId === slug)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+}
+
+function myFixtures() {
+  const sofa = myTeamSofaId();
+  if (!sofa) return [];
+  return Object.entries(S.fixtures || {})
+    .map(([id, f]) => ({ id, ...f }))
+    .filter(f => String(f.homeSofaId) === String(sofa) || String(f.awaySofaId) === String(sofa))
+    .sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
+}
+
+function boxPredLabel(p) {
+  if (!p) return '—';
+  const out = [];
+  if (p.pick) out.push(p.pick + ((p.specials || []).length ? '+' + p.specials.map(s => SPECIAL_LABEL[s] || s).join('+') : ''));
+  if (p.esattoH != null && p.esattoA != null) out.push(p.esattoH + '-' + p.esattoA);
+  if (p.marcatore) out.push('⚽ ' + (S.database.giocatori?.[p.marcatore]?.nome || p.marcatore));
+  return out.join(' · ') || '—';
+}
+
+function renderMiaSquadra() {
+  const el = document.getElementById('schedina-content');
+  if (!el) return;
+  if (!S.miaScelta) {
+    el.innerHTML = emptyState('sports_soccer', 'Scegli prima la tua squadra e il bomber dal tab Profilo');
+    return;
+  }
+  const now = Date.now();
+  const fx = myFixtures();
+  const upcoming = fx.filter(f => f.status !== 'finished' && (f.kickoff || 0) > now);
+  const next = upcoming[0] || null;
+  const past = fx.filter(f => f.status === 'finished' || (f.kickoff || 0) <= now).sort((a, b) => (b.kickoff || 0) - (a.kickoff || 0));
+
+  let html = `<div class="sch-header">
+    <div class="sch-meta">
+      <span class="badge-round">⚽ ${esc(S.miaScelta.squadraNome)}</span>
+      <span class="badge-round">🎯 ${esc(S.miaScelta.giocatoreName)}</span>
+    </div>
+  </div>`;
+
+  html += next
+    ? buildBoxPrediction(next)
+    : `<div class="scelta-banner scelta-banner-cta"><span class="material-icons-round">event_busy</span><span>Nessuna prossima partita in programma per la tua squadra.</span></div>`;
+
+  if (past.length) {
+    html += `<div class="classifica-block"><div class="classifica-block-header">
+      <span class="material-icons-round">history</span><h3>Le tue partite</h3></div>
+      <div class="result-form">${past.map(f => `
+        <div class="sch-history-row">
+          <span>${esc(f.home)} vs ${esc(f.away)}</span>
+          <span>${f.status === 'finished' ? `${f.homeGoals}—${f.awayGoals}` : '—'}</span>
+          <span style="flex:1;color:var(--text3);font-size:.8rem">${f.preds?.[uid] ? 'Tuo: ' + esc(boxPredLabel(f.preds[uid])) : 'non pronosticato'}</span>
+        </div>`).join('')}</div></div>`;
+  }
+  el.innerHTML = html;
+}
+
+function buildBoxPrediction(f) {
+  const submitted = !!f.preds?.[uid]?.submittedAt;
+  const expired   = (f.kickoff || 0) <= Date.now();
+  const allPlayers = [...playersOfSofaTeam(f.homeSofaId), ...playersOfSofaTeam(f.awaySofaId)];
+
+  const head = `<h3>${esc(f.home)} vs ${esc(f.away)}</h3>
+    <p style="font-size:.85rem;color:var(--text2)">${esc(f.competizione || '')} · ⏰ ${fmtDateFull(f.kickoff)}</p>`;
+
+  if (submitted || expired) {
+    const p = f.preds?.[uid];
+    return `<div class="combo-card">${head}
+      <p style="font-size:.9rem">${submitted ? `✓ Pronostico inviato: <strong>${esc(boxPredLabel(p))}</strong>` : '⏰ Deadline scaduta — nessun pronostico inviato'}</p>
+    </div>`;
+  }
+
+  return `<div class="combo-card">${head}
+    <div class="combo-group">
+      <label>Esito 1X2 — secco (1) · con speciali diventa combo (3) / tricombo (5)</label>
+      <div class="pred-buttons">${['1','X','2'].map(s =>
+        `<button class="pred-btn S ${draftBox.pick === s ? 'selected' : ''}" onclick="boxTogglePick('${s}')">${s}</button>`).join('')}</div>
+    </div>
+    <div class="combo-group">
+      <label>Speciali (max 2, per combo/tricombo)</label>
+      <div class="pred-buttons pred-specials">${SPECIAL.map(sp =>
+        `<button class="pred-btn SP ${(draftBox.specials||[]).includes(sp) ? 'selected' : ''}" onclick="boxToggleSpecial('${sp}')">${SPECIAL_LABEL[sp]}</button>`).join('')}</div>
+    </div>
+    <div class="combo-group">
+      <label>Risultato esatto (+8)</label>
+      <div class="combo-score-inputs">
+        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoH ?? ''}" oninput="draftBox.esattoH=this.value">
+        <span style="color:var(--text3)">—</span>
+        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoA ?? ''}" oninput="draftBox.esattoA=this.value">
+      </div>
+    </div>
+    ${allPlayers.length ? `<div class="combo-group">
+      <label>Marcatore (+3)</label>
+      <select id="box-marc" class="scelta-select" onchange="draftBox.marcatore=this.value||null">
+        <option value="">— Nessuno —</option>
+        ${allPlayers.map(([id, g]) => `<option value="${esc(id)}" ${draftBox.marcatore === id ? 'selected' : ''}>${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`).join('')}
+      </select>
+    </div>` : ''}
+    <div style="margin-top:.75rem">
+      <button class="btn-primary" onclick="submitBox('${f.id}')"><span class="material-icons-round">send</span> Invia pronostico</button>
+    </div>
+  </div>`;
+}
+
+function boxTogglePick(s) {
+  draftBox.pick = (draftBox.pick === s) ? null : s;
+  renderMiaSquadra();
+}
+function boxToggleSpecial(sp) {
+  draftBox.specials = draftBox.specials || [];
+  const i = draftBox.specials.indexOf(sp);
+  if (i >= 0) draftBox.specials.splice(i, 1);
+  else {
+    if (draftBox.specials.length >= 2) return toast('Massimo 2 speciali (tricombo)', 'err');
+    draftBox.specials.push(sp);
+  }
+  renderMiaSquadra();
+}
+
+async function submitBox(fixtureId) {
+  if (!S.user?.legaId) return;
+  const f = S.fixtures[fixtureId];
+  if (!f) return;
+  if ((f.kickoff || 0) <= Date.now()) return toast('Partita già iniziata — non modificabile', 'err');
+  if (!draftBox.pick) return toast('Scegli almeno l\'esito 1X2', 'err');
+
+  loading(true);
+  try {
+    const pred = {
+      pick: draftBox.pick,
+      specials: [...(draftBox.specials || [])],
+      esattoH: (draftBox.esattoH !== '' && draftBox.esattoH != null) ? Number(draftBox.esattoH) : null,
+      esattoA: (draftBox.esattoA !== '' && draftBox.esattoA != null) ? Number(draftBox.esattoA) : null,
+      marcatore: draftBox.marcatore || null,
+      submittedAt: Date.now()
+    };
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${fixtureId}/preds/${uid}`).set(pred);
+    draftBox = { pick: null, specials: [], esattoH: null, esattoA: null, marcatore: null };
+    toast('Pronostico inviato!', 'ok');
+  } catch(e) {
+    toast('Errore invio: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   RENDER SCHEDINA (legacy, non più usato)
 ═══════════════════════════════════════════════════════ */
 function renderSchedina() {
   const el = document.getElementById('schedina-content');
@@ -2213,7 +2384,44 @@ function renderAdmin() {
       </div>
     </div>`;
 
+  const sqOptsAdm = Object.entries(S.database.squadre)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
+    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}${s.competizione ? ' (' + esc(s.competizione) + ')' : ''}</option>`).join('');
+  const fxAll = Object.entries(S.fixtures || {}).map(([id, f]) => ({ id, ...f })).sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
+  const fxListHtml = fxAll.length ? `<div class="result-form" style="margin-top:.5rem">${fxAll.map(f => `
+    <div class="sch-history-row">
+      <span>${esc(f.home)} vs ${esc(f.away)}</span>
+      <span style="flex:1;color:var(--text3);font-size:.78rem">${esc(f.competizione || '')} · ${fmtDateFull(f.kickoff)}${f.status === 'finished' ? ` · ${f.homeGoals}-${f.awayGoals}` : ''}</span>
+      <button class="btn-sm" onclick="removeFixture('${f.id}')">✕</button>
+    </div>`).join('')}</div>` : '<p class="admin-hint">Nessuna partita ancora.</p>';
+
   const leagueSections = S.isAdmin ? `
+
+    <!-- Partite europee (fixtures) -->
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('fx')">
+        <h3>🗓️ Partite (fixtures)</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-fx">expand_more</span>
+      </div>
+      <div class="admin-section-body" id="adm-body-fx">
+        <p class="admin-hint">Aggiungi le partite delle squadre scelte dai partecipanti (poi importerai i risultati). Le prime 3 colonne del JSON import: home, away, homeSofaId, awaySofaId, kickoff, competizione.</p>
+        <div class="form-row">
+          <div class="form-group"><label>Casa</label>
+            <select id="adm-fx-home" class="scelta-select"><option value="">— Casa —</option>${sqOptsAdm}</select></div>
+          <div class="form-group"><label>Ospite</label>
+            <select id="adm-fx-away" class="scelta-select"><option value="">— Ospite —</option>${sqOptsAdm}</select></div>
+          <div class="form-group"><label>Calcio d'inizio</label>
+            <input type="datetime-local" id="adm-fx-kick" style="color-scheme:dark"></div>
+        </div>
+        <div class="admin-actions"><button class="btn-secondary" onclick="saveFixture()"><span class="material-icons-round">add</span> Aggiungi partita</button></div>
+        <div class="form-group" style="margin-top:.5rem">
+          <label>📥 Importa partite (JSON)</label>
+          <textarea id="adm-fx-json" class="inp-team" style="width:100%;min-height:60px;font-family:monospace;font-size:.75rem" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","kickoff":..,"competizione":"Champions League"}]'></textarea>
+        </div>
+        <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
+        ${fxListHtml}
+      </div>
+    </div>
 
     <!-- Partecipanti (chiusa di default) -->
     <div class="admin-section">
@@ -2720,6 +2928,64 @@ async function importResults(schId) {
   } finally {
     loading(false);
   }
+}
+
+// ── Admin: gestione partite europee (fixtures) ──
+async function saveFixture() {
+  if (!S.isAdmin) return;
+  const homeId = document.getElementById('adm-fx-home')?.value;
+  const awayId = document.getElementById('adm-fx-away')?.value;
+  const kick   = document.getElementById('adm-fx-kick')?.value;
+  if (!homeId || !awayId) return toast('Scegli le due squadre', 'err');
+  if (homeId === awayId)  return toast('Le squadre devono essere diverse', 'err');
+  if (!kick)              return toast('Imposta data e ora', 'err');
+  const home = S.database.squadre[homeId], away = S.database.squadre[awayId];
+  const fx = {
+    home: home.nome, away: away.nome,
+    homeSofaId: home.sofaId || null, awaySofaId: away.sofaId || null,
+    competizione: home.competizione || '',
+    kickoff: new Date(kick).getTime(),
+    status: 'scheduled'
+  };
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).push(fx);
+    toast('Partita aggiunta', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function importFixtures() {
+  if (!S.isAdmin) return;
+  const ta = document.getElementById('adm-fx-json');
+  let data;
+  try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
+  if (!Array.isArray(data)) return toast('Il JSON deve essere un array di partite', 'err');
+  const base = db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`);
+  const updates = {}; let n = 0;
+  for (const f of data) {
+    if (!f.homeSofaId || !f.awaySofaId) continue;
+    const key = f.eventId ? String(f.eventId) : base.push().key;
+    updates[key] = {
+      home: f.home || '', away: f.away || '',
+      homeSofaId: String(f.homeSofaId), awaySofaId: String(f.awaySofaId),
+      competizione: f.competizione || '',
+      kickoff: typeof f.kickoff === 'number' ? f.kickoff : new Date(f.kickoff).getTime(),
+      status: 'scheduled'
+    };
+    n++;
+  }
+  if (!n) return toast('Nessuna partita valida nel JSON', 'err');
+  loading(true);
+  try { await base.update(updates); toast(`✅ ${n} partite importate`, 'ok'); }
+  catch(e) { toast('Errore import: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function removeFixture(id) {
+  if (!S.isAdmin) return;
+  if (!confirm('Rimuovere questa partita? (elimina anche i pronostici associati)')) return;
+  loading(true);
+  try { await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${id}`).remove(); toast('Partita rimossa', 'ok'); }
+  catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
 async function copyLegaId() {
