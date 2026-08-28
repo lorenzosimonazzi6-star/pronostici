@@ -1200,6 +1200,59 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .combo-score-inputs { display: flex; align-items: center; gap: .5rem; }
 .combo-score-inputs input { width: 3.5rem; text-align: center; padding: .4rem; background: var(--bg2); border: 1px solid var(--border2); border-radius: 6px; color: var(--text); font-size: 1.1rem; }
 
+/* Sezioni del box "La mia squadra" */
+.combo-group.box-sec {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: .7rem .8rem;
+  margin-bottom: .7rem;
+}
+.combo-group.box-sec > label { text-transform: none; letter-spacing: 0; font-size: .9rem; color: var(--text); font-weight: 700; }
+.pts-tag {
+  display: inline-block;
+  margin-left: .25rem;
+  padding: .05rem .4rem;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--gold) 20%, transparent);
+  border: 1px solid var(--gold);
+  color: var(--gold);
+  font-size: .72rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.box-sub { display: flex; align-items: center; gap: .5rem; margin-top: .4rem; flex-wrap: wrap; }
+.box-sub-label { min-width: 3.2rem; font-size: .78rem; color: var(--text3); }
+
+/* Admin — blocchi gestione partite */
+.fx-block {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: .8rem;
+  margin-bottom: .8rem;
+}
+.fx-block-title { font-weight: 700; font-size: .92rem; margin-bottom: .6rem; }
+.fx-block-hint { font-weight: 400; font-size: .76rem; color: var(--text3); }
+.fx-inline { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.fx-inline input[type="datetime-local"] { padding: .45rem; background: var(--bg3); border: 1px solid var(--border2); border-radius: 6px; color: var(--text); }
+.fx-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; margin-bottom: .6rem; }
+.fx-field { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; color: var(--text3); }
+.fx-field > span { text-transform: uppercase; letter-spacing: .04em; }
+.fx-json { width: 100%; min-height: 58px; font-family: monospace; font-size: .74rem; }
+
+.fx-list { display: flex; flex-direction: column; gap: .4rem; }
+.fx-row { background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem; }
+.fx-row-main { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.fx-teams { font-weight: 600; font-size: .9rem; }
+.fx-vs { color: var(--text3); font-weight: 400; font-size: .8rem; }
+.fx-row-sub { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .25rem; font-size: .76rem; color: var(--text3); }
+.fx-badge { padding: .1rem .5rem; border-radius: 20px; font-size: .7rem; font-weight: 700; }
+.fx-badge.sched { background: rgba(0,177,255,.15); color: var(--accent3); border: 1px solid var(--accent3); }
+.fx-badge.done  { background: rgba(0,255,135,.15); color: var(--ok); border: 1px solid var(--ok); }
+.btn-danger-sm { border: 1px solid var(--border2); background: transparent; color: var(--text3); border-radius: 6px; padding: .1rem .45rem; cursor: pointer; font-size: .85rem; }
+.btn-danger-sm:hover { border-color: var(--danger); color: var(--danger); }
+
 /* ═══════════════════════════════════════════════
    SCELTA STAGIONALE BANNER
 ═══════════════════════════════════════════════ */

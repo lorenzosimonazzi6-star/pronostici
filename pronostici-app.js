@@ -24,8 +24,7 @@ const SPECIAL = ['GG','NG','PARI','DISPARI','U15','O15','U25','O25','U35','O35']
 
 // Punteggi box "La mia squadra" (partita della squadra europea scelta)
 const PTS_BOX_ESATTO   = 8;  // risultato esatto
-const PTS_BOX_TRICOMBO = 5;  // tricombo (1X2 + 2 speciali)
-const PTS_BOX_COMBO    = 3;  // combo (1X2 + 1 speciale)
+const PTS_BOX_TRICOMBO = 5;  // tricombo: 1X2 + GG/NG + Over/Under 2.5 (tutto giusto)
 const PTS_BOX_SCORER   = 3;  // marcatore libero della partita
 const PTS_BOX_SECCO    = 1;  // pronostico secco 1X2
 const PTS_BOMBER       = 3;  // gol del bomber stagionale (per match, cap +3)
@@ -63,8 +62,8 @@ let S = {
   bomberPoints    : {}     // punti bomber per utente: { $uid: n } (importati)
 };
 
-// Draft locale del box "La mia squadra"
-let draftBox = { pick: null, specials: [], esattoH: null, esattoA: null, marcatore: null };
+// Draft locale del box "La mia squadra" (inizializzato dal pronostico salvato per la partita)
+let draftBox = { fixtureId: null, secco: null, triEsito: null, triGgng: null, triOu: null, esattoH: '', esattoA: '', marcatore: null };
 
 let _booting       = false;   // guard contro double-boot
 let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
@@ -459,7 +458,7 @@ function exitLega() {
   S.isAdmin = false; S.tab = 'schedina';
   // S.database, S.isSuperadmin, S.superadminUid restano: sono globali (non per-lega)
   S.scelteStagionali = {}; S.miaScelta = null;
-  draftBox = { pick: null, specials: [], esattoH: null, esattoA: null, marcatore: null };
+  draftBox = { fixtureId: null, secco: null, triEsito: null, triGgng: null, triOu: null, esattoH: '', esattoA: '', marcatore: null };
   showLegaScreen();
 }
 
@@ -656,30 +655,39 @@ function myFixtures() {
     .sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
 }
 
+const OU_LABEL = { O25: 'Over 2.5', U25: 'Under 2.5' };
+
 function boxPredLabel(p) {
   if (!p) return '—';
   const out = [];
-  if (p.pick) out.push(p.pick + ((p.specials || []).length ? '+' + p.specials.map(s => SPECIAL_LABEL[s] || s).join('+') : ''));
+  if (p.secco) out.push('Secco ' + p.secco);
+  if (p.triEsito && p.triGgng && p.triOu)
+    out.push(`Tri ${p.triEsito}+${p.triGgng}+${p.triOu === 'O25' ? 'O2.5' : 'U2.5'}`);
   if (p.esattoH != null && p.esattoA != null) out.push(p.esattoH + '-' + p.esattoA);
   if (p.marcatore) out.push('⚽ ' + (S.database.giocatori?.[p.marcatore]?.nome || p.marcatore));
   return out.join(' · ') || '—';
 }
 
-// Punti del box "La mia squadra" per una partita finita: secco 1 / combo 3 / tricombo 5,
-// risultato esatto +8, marcatore +3.
+// Punti del box "La mia squadra" per una partita finita. Le 4 sezioni sono
+// indipendenti e i punti si sommano:
+//  secco 1X2 (+1) · tricombo 1X2+GG/NG+O/U2.5 (+5) · risultato esatto (+8) · marcatore (+3)
 function computeFixturePoints(f, p) {
   if (!p || f.status !== 'finished') return 0;
   const res = { homeGoals: f.homeGoals, awayGoals: f.awayGoals };
   let pts = 0;
-  const play = { pick: p.pick, specials: p.specials || [] };
-  const kind = playKind(play);
-  if ((kind === 'simple' || kind === 'combo' || kind === 'tricombo') && playCorrect(play, res)) {
-    pts += kind === 'tricombo' ? PTS_BOX_TRICOMBO : kind === 'combo' ? PTS_BOX_COMBO : PTS_BOX_SECCO;
-  }
+  if (p.secco && checkPred(p.secco, res)) pts += PTS_BOX_SECCO;
+  if (p.triEsito && p.triGgng && p.triOu
+      && checkPred(p.triEsito, res) && checkPred(p.triGgng, res) && checkPred(p.triOu, res)) pts += PTS_BOX_TRICOMBO;
   if (p.esattoH != null && p.esattoA != null && Number(p.esattoH) === f.homeGoals && Number(p.esattoA) === f.awayGoals) pts += PTS_BOX_ESATTO;
   if (p.marcatore && (f.scorers || []).includes(p.marcatore)) pts += PTS_BOX_SCORER;
   return pts;
 }
+
+// Deadline entro cui pronosticare: la "deadline giornata" impostata dall'admin
+// (inizio della giornata di Champions) se presente, altrimenti il calcio d'inizio.
+function giornataDeadlineTs() { return S.legaInfo?.giornataDeadline || null; }
+function boxDeadline(f) { return giornataDeadlineTs() || f?.kickoff || 0; }
+function boxEditable(f) { return !!f && f.status !== 'finished' && Date.now() < boxDeadline(f); }
 
 function renderMiaSquadra() {
   const el = document.getElementById('schedina-content');
@@ -690,15 +698,18 @@ function renderMiaSquadra() {
   }
   const now = Date.now();
   const fx = myFixtures();
+  // "Prossima": prima partita non finita con calcio d'inizio nel futuro.
   const upcoming = fx.filter(f => f.status !== 'finished' && (f.kickoff || 0) > now);
   const next = upcoming[0] || null;
   const past = fx.filter(f => f.status === 'finished' || (f.kickoff || 0) <= now).sort((a, b) => (b.kickoff || 0) - (a.kickoff || 0));
 
+  const gd = giornataDeadlineTs();
   let html = `<div class="sch-header">
     <div class="sch-meta">
       <span class="badge-round">⚽ ${esc(S.miaScelta.squadraNome)}</span>
       <span class="badge-round">🎯 ${esc(S.miaScelta.giocatoreName)}</span>
     </div>
+    ${gd ? `<p style="font-size:.8rem;color:var(--text3);margin-top:.35rem">⏰ Pronostici modificabili fino a <strong>${fmtDateFull(gd)}</strong> (inizio giornata)</p>` : ''}
   </div>`;
 
   html += next
@@ -721,90 +732,137 @@ function renderMiaSquadra() {
   el.innerHTML = html;
 }
 
+// Inizializza il draft locale dai valori salvati della partita corrente (una volta per partita)
+function ensureBoxDraft(f) {
+  if (draftBox.fixtureId === f.id) return;
+  const p = f.preds?.[uid] || {};
+  draftBox = {
+    fixtureId : f.id,
+    secco     : p.secco || null,
+    triEsito  : p.triEsito || null,
+    triGgng   : p.triGgng || null,
+    triOu     : p.triOu || null,
+    esattoH   : p.esattoH ?? '',
+    esattoA   : p.esattoA ?? '',
+    marcatore : p.marcatore || null
+  };
+}
+
 function buildBoxPrediction(f) {
-  const submitted = !!f.preds?.[uid]?.submittedAt;
-  const expired   = (f.kickoff || 0) <= Date.now();
+  ensureBoxDraft(f);
+  const editable   = boxEditable(f);
   const allPlayers = [...playersOfSofaTeam(f.homeSofaId), ...playersOfSofaTeam(f.awaySofaId)];
+  const saved      = f.preds?.[uid];
 
   const head = `<h3>${esc(f.home)} vs ${esc(f.away)}</h3>
     <p style="font-size:.85rem;color:var(--text2)">${esc(f.competizione || '')} · ⏰ ${fmtDateFull(f.kickoff)}</p>`;
 
-  if (submitted || expired) {
-    const p = f.preds?.[uid];
+  // Deadline passata (o partita iniziata): sola lettura del pronostico salvato.
+  if (!editable) {
     return `<div class="combo-card">${head}
-      <p style="font-size:.9rem">${submitted ? `✓ Pronostico inviato: <strong>${esc(boxPredLabel(p))}</strong>` : '⏰ Deadline scaduta — nessun pronostico inviato'}</p>
+      <p style="font-size:.9rem">${saved
+        ? `🔒 Pronostico (bloccato): <strong>${esc(boxPredLabel(saved))}</strong>`
+        : '⏰ Deadline scaduta — nessun pronostico inviato'}</p>
     </div>`;
   }
 
+  const btn = active => `pred-btn ${active ? 'selected' : ''}`;
+
   return `<div class="combo-card">${head}
-    <div class="combo-group">
-      <label>Esito 1X2 — secco (1) · con speciali diventa combo (3) / tricombo (5)</label>
+
+    <div class="combo-group box-sec">
+      <label>1️⃣ Pronostico secco <span class="pts-tag">+1</span></label>
       <div class="pred-buttons">${['1','X','2'].map(s =>
-        `<button class="pred-btn S ${draftBox.pick === s ? 'selected' : ''}" onclick="boxTogglePick('${s}')">${s}</button>`).join('')}</div>
+        `<button class="${btn(draftBox.secco === s)} S" onclick="boxSetSecco('${s}')">${s}</button>`).join('')}</div>
     </div>
-    <div class="combo-group">
-      <label>Speciali (max 2, per combo/tricombo)</label>
-      <div class="pred-buttons pred-specials">${SPECIAL.map(sp =>
-        `<button class="pred-btn SP ${(draftBox.specials||[]).includes(sp) ? 'selected' : ''}" onclick="boxToggleSpecial('${sp}')">${SPECIAL_LABEL[sp]}</button>`).join('')}</div>
-    </div>
-    <div class="combo-group">
-      <label>Risultato esatto (+8)</label>
-      <div class="combo-score-inputs">
-        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoH ?? ''}" oninput="draftBox.esattoH=this.value">
-        <span style="color:var(--text3)">—</span>
-        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoA ?? ''}" oninput="draftBox.esattoA=this.value">
+
+    <div class="combo-group box-sec">
+      <label>🎯 Tricombo <span class="pts-tag">+5</span> <span style="color:var(--text3);font-weight:400">— esito + GG/NG + Over/Under 2.5 (tutto giusto)</span></label>
+      <div class="box-sub">
+        <span class="box-sub-label">Esito</span>
+        <div class="pred-buttons">${['1','X','2'].map(s =>
+          `<button class="${btn(draftBox.triEsito === s)} S" onclick="boxSetTri('esito','${s}')">${s}</button>`).join('')}</div>
+      </div>
+      <div class="box-sub">
+        <span class="box-sub-label">Gol</span>
+        <div class="pred-buttons">${['GG','NG'].map(s =>
+          `<button class="${btn(draftBox.triGgng === s)} SP" onclick="boxSetTri('ggng','${s}')">${s}</button>`).join('')}</div>
+      </div>
+      <div class="box-sub">
+        <span class="box-sub-label">Linea</span>
+        <div class="pred-buttons">${[['O25','Over 2.5'],['U25','Under 2.5']].map(([v,lab]) =>
+          `<button class="${btn(draftBox.triOu === v)} SP" onclick="boxSetTri('ou','${v}')">${lab}</button>`).join('')}</div>
       </div>
     </div>
-    ${allPlayers.length ? `<div class="combo-group">
-      <label>Marcatore (+3)</label>
+
+    <div class="combo-group box-sec">
+      <label>🎯 Risultato esatto <span class="pts-tag">+8</span></label>
+      <div class="combo-score-inputs">
+        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoH}" oninput="draftBox.esattoH=this.value">
+        <span style="color:var(--text3)">—</span>
+        <input type="number" min="0" max="20" placeholder="0" value="${draftBox.esattoA}" oninput="draftBox.esattoA=this.value">
+      </div>
+    </div>
+
+    ${allPlayers.length ? `<div class="combo-group box-sec">
+      <label>⚽ Marcatore <span class="pts-tag">+3</span></label>
       <select id="box-marc" class="scelta-select" onchange="draftBox.marcatore=this.value||null">
         <option value="">— Nessuno —</option>
         ${allPlayers.map(([id, g]) => `<option value="${esc(id)}" ${draftBox.marcatore === id ? 'selected' : ''}>${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`).join('')}
       </select>
     </div>` : ''}
-    <div style="margin-top:.75rem">
-      <button class="btn-primary" onclick="submitBox('${f.id}')"><span class="material-icons-round">send</span> Invia pronostico</button>
+
+    <div style="margin-top:.75rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+      <button class="btn-primary" onclick="saveBox('${f.id}')"><span class="material-icons-round">save</span> ${saved ? 'Aggiorna pronostico' : 'Salva pronostico'}</button>
+      ${saved ? `<span class="ok-text" style="font-size:.8rem">✓ Salvato: ${esc(boxPredLabel(saved))}</span>` : ''}
     </div>
   </div>`;
 }
 
-function boxTogglePick(s) {
-  draftBox.pick = (draftBox.pick === s) ? null : s;
+// Il draft è già inizializzato per la partita corrente in buildBoxPrediction.
+function boxSetSecco(s) {
+  draftBox.secco = (draftBox.secco === s) ? null : s;
   renderMiaSquadra();
 }
-function boxToggleSpecial(sp) {
-  draftBox.specials = draftBox.specials || [];
-  const i = draftBox.specials.indexOf(sp);
-  if (i >= 0) draftBox.specials.splice(i, 1);
-  else {
-    if (draftBox.specials.length >= 2) return toast('Massimo 2 speciali (tricombo)', 'err');
-    draftBox.specials.push(sp);
-  }
+function boxSetTri(part, v) {
+  const key = part === 'esito' ? 'triEsito' : part === 'ggng' ? 'triGgng' : 'triOu';
+  draftBox[key] = (draftBox[key] === v) ? null : v;
   renderMiaSquadra();
 }
 
-async function submitBox(fixtureId) {
+async function saveBox(fixtureId) {
   if (!S.user?.legaId) return;
   const f = S.fixtures[fixtureId];
   if (!f) return;
-  if ((f.kickoff || 0) <= Date.now()) return toast('Partita già iniziata — non modificabile', 'err');
-  if (!draftBox.pick) return toast('Scegli almeno l\'esito 1X2', 'err');
+  if (!boxEditable(f)) return toast('Deadline scaduta — non più modificabile', 'err');
+
+  const hasSecco = !!draftBox.secco;
+  const hasTri   = !!(draftBox.triEsito && draftBox.triGgng && draftBox.triOu);
+  const triPartial = !hasTri && (draftBox.triEsito || draftBox.triGgng || draftBox.triOu);
+  const hasEsatto = draftBox.esattoH !== '' && draftBox.esattoH != null && draftBox.esattoA !== '' && draftBox.esattoA != null;
+  const hasMarc  = !!draftBox.marcatore;
+  if (!hasSecco && !hasTri && !hasEsatto && !hasMarc)
+    return toast('Compila almeno una sezione', 'err');
+  if (triPartial && !confirm('Il tricombo è incompleto (servono esito + GG/NG + Over/Under per fare punti). Salvare comunque?')) return;
 
   loading(true);
   try {
     const pred = {
-      pick: draftBox.pick,
-      specials: [...(draftBox.specials || [])],
-      esattoH: (draftBox.esattoH !== '' && draftBox.esattoH != null) ? Number(draftBox.esattoH) : null,
-      esattoA: (draftBox.esattoA !== '' && draftBox.esattoA != null) ? Number(draftBox.esattoA) : null,
-      marcatore: draftBox.marcatore || null,
-      submittedAt: Date.now()
+      secco     : draftBox.secco || null,
+      triEsito  : draftBox.triEsito || null,
+      triGgng   : draftBox.triGgng || null,
+      triOu     : draftBox.triOu || null,
+      esattoH   : hasEsatto ? Number(draftBox.esattoH) : null,
+      esattoA   : hasEsatto ? Number(draftBox.esattoA) : null,
+      marcatore : draftBox.marcatore || null,
+      updatedAt : Date.now()
     };
     await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${fixtureId}/preds/${uid}`).set(pred);
-    draftBox = { pick: null, specials: [], esattoH: null, esattoA: null, marcatore: null };
-    toast('Pronostico inviato!', 'ok');
+    // Riallinea il draft al salvato (resta modificabile fino alla deadline)
+    draftBox.fixtureId = null;
+    toast('Pronostico salvato!', 'ok');
   } catch(e) {
-    toast('Errore invio: ' + e.message, 'err');
+    toast('Errore salvataggio: ' + e.message, 'err');
   } finally {
     loading(false);
   }
@@ -1184,6 +1242,51 @@ async function clearSceltaDeadline() {
   }
 }
 
+// ── Admin: deadline della giornata (inizio Champions) — blocca i pronostici partita ──
+async function saveGiornataDeadline() {
+  if (!S.isAdmin) return toast('Solo l\'admin di lega', 'err');
+  const v = document.getElementById('adm-gio-deadline')?.value;
+  if (!v) return toast('Imposta una data e ora', 'err');
+  const ts = new Date(v).getTime();
+  if (isNaN(ts)) return toast('Data non valida', 'err');
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornataDeadline`).set(ts);
+    toast('Deadline giornata salvata', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+async function clearGiornataDeadline() {
+  if (!S.isAdmin) return;
+  if (!confirm('Rimuovere la deadline giornata? I pronostici resteranno modificabili fino al calcio d\'inizio di ogni partita.')) return;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornataDeadline`).remove();
+    toast('Deadline giornata rimossa', 'ok');
+  } catch(e) {
+    toast('Errore: ' + e.message, 'err');
+  } finally {
+    loading(false);
+  }
+}
+
+// Filtro competizione nel form "Aggiungi partita": ripopola i due select squadra
+function onFxCompChange() {
+  const comp = document.getElementById('adm-fx-comp')?.value || '';
+  const opts = Object.entries(S.database.squadre)
+    .filter(([, s]) => !comp || s.competizione === comp)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
+    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+  const h = document.getElementById('adm-fx-home');
+  const a = document.getElementById('adm-fx-away');
+  if (h) h.innerHTML = `<option value="">— Casa —</option>${opts}`;
+  if (a) a.innerHTML = `<option value="">— Ospite —</option>${opts}`;
+}
+
 /* ═══════════════════════════════════════════════════════
    MOTORE SCORING
 ═══════════════════════════════════════════════════════ */
@@ -1213,35 +1316,6 @@ function checkPred(type, res, threshold) {
     case 'U35': return tot < 3.5;
     case 'O35': return tot > 3.5;
     default:   return false;
-  }
-}
-
-/* ═══════════════════════════════════════════════════════
-   GIOCATA PER-PARTITA (modello nuovo)
-   p = { pick, specials:[], scorer } — kind derivato
-═══════════════════════════════════════════════════════ */
-function playKind(p) {
-  if (!p) return 'none';
-  if (p.scorer) return 'marcatore';
-  if (DOUBLE.includes(p.pick)) return 'double';
-  const nSp = (p.specials || []).length;
-  if (SIMPLE.includes(p.pick) && nSp > 0) return nSp >= 2 ? 'tricombo' : 'combo';
-  if (SIMPLE.includes(p.pick)) return 'simple';
-  if (nSp === 1) return 'special';
-  return 'none';
-}
-
-function playCorrect(p, res) {
-  if (!p || !res) return null;
-  const kind = playKind(p);
-  switch (kind) {
-    case 'marcatore': return (res.scorers || []).includes(p.scorer);
-    case 'simple':
-    case 'double':    return checkPred(p.pick, res);
-    case 'special':   return checkPred(p.specials[0], res);
-    case 'combo':
-    case 'tricombo':  return checkPred(p.pick, res) && (p.specials || []).every(sp => checkPred(sp, res));
-    default:          return null;
   }
 }
 
@@ -1357,15 +1431,24 @@ function renderAdmin() {
       </div>
     </div>`;
 
+  const compsAdm = [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))].sort();
   const sqOptsAdm = Object.entries(S.database.squadre)
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
-    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}${s.competizione ? ' (' + esc(s.competizione) + ')' : ''}</option>`).join('');
+    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
   const fxAll = Object.entries(S.fixtures || {}).map(([id, f]) => ({ id, ...f })).sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
-  const fxListHtml = fxAll.length ? `<div class="result-form" style="margin-top:.5rem">${fxAll.map(f => `
-    <div class="sch-history-row">
-      <span>${esc(f.home)} vs ${esc(f.away)}</span>
-      <span style="flex:1;color:var(--text3);font-size:.78rem">${esc(f.competizione || '')} · ${fmtDateFull(f.kickoff)}${f.status === 'finished' ? ` · ${f.homeGoals}-${f.awayGoals}` : ''}</span>
-      <button class="btn-sm" onclick="removeFixture('${f.id}')">✕</button>
+  const fxStatusBadge = f => f.status === 'finished'
+    ? `<span class="fx-badge done">Finita ${f.homeGoals}-${f.awayGoals}</span>`
+    : `<span class="fx-badge sched">In programma</span>`;
+  const fxListHtml = fxAll.length ? `<div class="fx-list">${fxAll.map(f => `
+    <div class="fx-row">
+      <div class="fx-row-main">
+        <span class="fx-teams">${esc(f.home)} <span class="fx-vs">vs</span> ${esc(f.away)}</span>
+        ${fxStatusBadge(f)}
+      </div>
+      <div class="fx-row-sub">
+        <span>${esc(f.competizione || '')} · 📅 ${fmtDateFull(f.kickoff)}</span>
+        <button class="btn-sm btn-danger-sm" onclick="removeFixture('${f.id}')" title="Rimuovi">✕</button>
+      </div>
     </div>`).join('')}</div>` : '<p class="admin-hint">Nessuna partita ancora.</p>';
 
   const leagueSections = S.isAdmin ? `
@@ -1377,35 +1460,68 @@ function renderAdmin() {
         <span class="admin-toggle-icon open material-icons-round" id="adm-icon-fx">expand_more</span>
       </div>
       <div class="admin-section-body" id="adm-body-fx">
-        <p class="admin-hint">Aggiungi le partite delle squadre scelte dai partecipanti (poi importerai i risultati). Le prime 3 colonne del JSON import: home, away, homeSofaId, awaySofaId, kickoff, competizione.</p>
-        <div class="form-row">
-          <div class="form-group"><label>Casa</label>
-            <select id="adm-fx-home" class="scelta-select"><option value="">— Casa —</option>${sqOptsAdm}</select></div>
-          <div class="form-group"><label>Ospite</label>
-            <select id="adm-fx-away" class="scelta-select"><option value="">— Ospite —</option>${sqOptsAdm}</select></div>
-          <div class="form-group"><label>Calcio d'inizio</label>
-            <input type="datetime-local" id="adm-fx-kick" style="color-scheme:dark"></div>
-        </div>
-        <div class="admin-actions"><button class="btn-secondary" onclick="saveFixture()"><span class="material-icons-round">add</span> Aggiungi partita</button></div>
-        <div class="form-group" style="margin-top:.5rem">
-          <label>📥 Importa partite (JSON)</label>
-          <textarea id="adm-fx-json" class="inp-team" style="width:100%;min-height:60px;font-family:monospace;font-size:.75rem" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","kickoff":..,"competizione":"Champions League"}]'></textarea>
-        </div>
-        <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
 
-        <div class="form-group" style="margin-top:.9rem">
-          <label>🏁 Importa risultati (JSON)</label>
-          <textarea id="adm-fxres-json" class="inp-team" style="width:100%;min-height:60px;font-family:monospace;font-size:.75rem" placeholder='[{"homeSofaId":"...","awaySofaId":"...","homeGoals":2,"awayGoals":1,"scorers":["idGiocatore1","idGiocatore2"]}]'></textarea>
+        <!-- Deadline giornata: blocca i pronostici partita -->
+        <div class="fx-block">
+          <div class="fx-block-title">⏰ Deadline giornata <span class="fx-block-hint">— i pronostici partita si bloccano a questo orario (inizio della giornata di Champions)</span></div>
+          <div class="fx-inline">
+            <input type="datetime-local" id="adm-gio-deadline" style="color-scheme:dark" value="${toLocalDatetimeValue(S.legaInfo?.giornataDeadline)}">
+            <button class="btn-primary" onclick="saveGiornataDeadline()"><span class="material-icons-round">save</span> Salva</button>
+            ${S.legaInfo?.giornataDeadline ? `<button class="btn-danger" onclick="clearGiornataDeadline()"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">delete</span> Rimuovi</button>` : ''}
+          </div>
+          <p class="${S.legaInfo?.giornataDeadline ? 'ok-text' : 'admin-hint'}" style="margin-top:.35rem">
+            ${S.legaInfo?.giornataDeadline ? `Deadline attuale: ${fmtDateFull(S.legaInfo.giornataDeadline)}` : 'Nessuna deadline: i pronostici restano modificabili fino al calcio d\'inizio di ogni partita.'}
+          </p>
         </div>
-        <div class="admin-actions"><button class="btn-secondary" onclick="importFixtureResults()"><span class="material-icons-round">flag</span> Importa risultati</button></div>
 
-        <div class="form-group" style="margin-top:.9rem">
-          <label>⚽ Importa punti bomber (JSON, cumulativi)</label>
-          <textarea id="adm-bomber-json" class="inp-team" style="width:100%;min-height:60px;font-family:monospace;font-size:.75rem" placeholder='[{"giocatoreId":"256219","points":9}]'></textarea>
+        <!-- Aggiungi una partita a mano -->
+        <div class="fx-block">
+          <div class="fx-block-title">➕ Aggiungi partita</div>
+          <div class="fx-form-grid">
+            <label class="fx-field"><span>Competizione</span>
+              <select id="adm-fx-comp" class="scelta-select" onchange="onFxCompChange()">
+                <option value="">Tutte</option>
+                ${compsAdm.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="fx-field"><span>Casa</span>
+              <select id="adm-fx-home" class="scelta-select"><option value="">— Casa —</option>${sqOptsAdm}</select>
+            </label>
+            <label class="fx-field"><span>Ospite</span>
+              <select id="adm-fx-away" class="scelta-select"><option value="">— Ospite —</option>${sqOptsAdm}</select>
+            </label>
+            <label class="fx-field"><span>Calcio d'inizio</span>
+              <input type="datetime-local" id="adm-fx-kick" style="color-scheme:dark">
+            </label>
+          </div>
+          <div class="admin-actions"><button class="btn-secondary" onclick="saveFixture()"><span class="material-icons-round">add</span> Aggiungi partita</button></div>
         </div>
-        <div class="admin-actions"><button class="btn-secondary" onclick="importBomberPoints()"><span class="material-icons-round">sports_soccer</span> Importa punti bomber</button></div>
 
-        ${fxListHtml}
+        <!-- Import massivo via JSON -->
+        <div class="fx-block">
+          <div class="fx-block-title">📥 Import da JSON <span class="fx-block-hint">— genero io i JSON settimanali da SofaScore</span></div>
+          <div class="form-group">
+            <label>Partite</label>
+            <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","kickoff":...,"competizione":"Champions League"}]'></textarea>
+            <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
+          </div>
+          <div class="form-group">
+            <label>Risultati</label>
+            <textarea id="adm-fxres-json" class="inp-team fx-json" placeholder='[{"homeSofaId":"...","awaySofaId":"...","homeGoals":2,"awayGoals":1,"scorers":["idGiocatore1","idGiocatore2"]}]'></textarea>
+            <div class="admin-actions"><button class="btn-secondary" onclick="importFixtureResults()"><span class="material-icons-round">flag</span> Importa risultati</button></div>
+          </div>
+          <div class="form-group">
+            <label>Punti bomber (cumulativi)</label>
+            <textarea id="adm-bomber-json" class="inp-team fx-json" placeholder='[{"giocatoreId":"256219","points":9}]'></textarea>
+            <div class="admin-actions"><button class="btn-secondary" onclick="importBomberPoints()"><span class="material-icons-round">sports_soccer</span> Importa punti bomber</button></div>
+          </div>
+        </div>
+
+        <!-- Elenco partite caricate -->
+        <div class="fx-block">
+          <div class="fx-block-title">📋 Partite caricate (${fxAll.length})</div>
+          ${fxListHtml}
+        </div>
       </div>
     </div>
 
