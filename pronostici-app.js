@@ -72,11 +72,15 @@ let S = {
   scelteStagionali: {},
   miaScelta       : null,
   fixtures        : {},    // partite europee: { $id: {homeSofaId,awaySofaId,home,away,kickoff,competizione,status,homeGoals,awayGoals,scorers} }
-  bomberPoints    : {}     // punti bomber per utente: { $uid: n } (importati)
+  bomberPoints    : {},    // punti bomber per utente: { $uid: n } (importati)
+  pointsAdjust    : {}     // rettifiche punti manuali dell'admin: { $uid: n } (anche negativi)
 };
 
 // Draft locale del box "La mia squadra" (inizializzato dal pronostico salvato per la partita)
 let draftBox = { fixtureId: null, secco: null, triEsito: null, triGgng: null, triOu: null, esattoH: '', esattoA: '', marcatore: null };
+
+// Selezione corrente nel pannello admin "Gestione partecipanti"
+let admSel = { user: null, fx: null };
 
 let _booting       = false;   // guard contro double-boot
 let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
@@ -608,6 +612,12 @@ function loadLega(legaId) {
   // ── Punti bomber (importati) ──
   _on(`pronostici/leghe/${legaId}/bomberPoints`, snap => {
     S.bomberPoints = snap.val() || {};
+    if (S.tab === 'classifica') renderClassifica();
+  });
+
+  // ── Rettifiche punti manuali (admin) ──
+  _on(`pronostici/leghe/${legaId}/pointsAdjust`, snap => {
+    S.pointsAdjust = snap.val() || {};
     if (S.tab === 'classifica') renderClassifica();
   });
 
@@ -1342,7 +1352,8 @@ function renderClassifica() {
       if (f.status === 'finished' && p) box += computeFixturePoints(f, p);
     }
     const bomber = Number(S.bomberPoints?.[pid] || 0);
-    return { uid: pid, nome: S.parti[pid]?.nome || '?', total: box + bomber };
+    const adjust = Number(S.pointsAdjust?.[pid] || 0);
+    return { uid: pid, nome: S.parti[pid]?.nome || '?', total: box + bomber + adjust };
   }).sort((a, b) => b.total - a.total);
 
   const body = rows.length ? rows.map((r, i) => `
@@ -1455,6 +1466,106 @@ function renderAdmin() {
         <button class="btn-sm btn-danger-sm" onclick="removeFixture('${f.id}')" title="Rimuovi">✕</button>
       </div>
     </div>`).join('')}</div>` : '<p class="admin-hint">Nessuna partita ancora.</p>';
+
+  // ── Precompute: pannello "Gestione partecipanti" (override) e "Reset lega" ──
+  const numStyle = 'width:5rem;padding:.4rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)';
+  const sortedSq = Object.entries(S.database.squadre)
+    .sort((a, b) => (a[1].competizione || '').localeCompare(b[1].competizione || '') || a[1].nome.localeCompare(b[1].nome));
+  const sqOptSel = selId => sortedSq
+    .map(([id, s]) => `<option value="${esc(id)}" ${id === selId ? 'selected' : ''}>${esc(s.nome)}${s.competizione ? ` (${esc(s.competizione)})` : ''}</option>`).join('');
+  const bomberPlayersOpts = (teamId, selId) => Object.entries(S.database.giocatori)
+    .filter(([, g]) => g.squadraId === teamId)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
+    .map(([id, g]) => `<option value="${esc(id)}" ${id === selId ? 'selected' : ''}>${esc(g.nome)}</option>`).join('');
+  const partiOpts = Object.entries(S.parti)
+    .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+    .map(([id, p]) => `<option value="${esc(id)}" ${id === admSel.user ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
+  const fxOptsSel = selId => fxAll
+    .map(f => `<option value="${esc(f.id)}" ${f.id === selId ? 'selected' : ''}>${f.giornata != null ? `G${f.giornata} · ` : ''}${esc(f.home)} vs ${esc(f.away)}</option>`).join('');
+
+  const u   = admSel.user;
+  const uSc = u ? (S.scelteStagionali[u] || {}) : {};
+  const uBomberTeam = uSc.giocatoreId ? (S.database.giocatori[uSc.giocatoreId]?.squadraId || '') : '';
+  const uAdjust = u ? (S.pointsAdjust[u] ?? '') : '';
+  const uPred = (u && admSel.fx) ? (S.fixtures[admSel.fx]?.preds?.[u] || {}) : {};
+  const marcOptsOvr = (() => {
+    const f = admSel.fx ? S.fixtures[admSel.fx] : null;
+    if (!f) return '';
+    return [...playersOfSofaTeam(f.homeSofaId), ...playersOfSofaTeam(f.awaySofaId)]
+      .map(([id, g]) => `<option value="${esc(id)}" ${uPred.marcatore === id ? 'selected' : ''}>${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`).join('');
+  })();
+
+  const gestSection = S.isAdmin ? `
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('gest')">
+        <h3>🛠️ Gestione partecipanti</h3>
+        <span class="admin-toggle-icon material-icons-round" id="adm-icon-gest">expand_more</span>
+      </div>
+      <div class="admin-section-body closed" id="adm-body-gest">
+        <div class="form-group"><label>Partecipante</label>
+          <select class="scelta-select" onchange="admSelectUser(this.value)"><option value="">— Scegli partecipante —</option>${partiOpts}</select>
+        </div>
+        ${u ? `
+          <div class="fx-block">
+            <div class="fx-block-title">🎯 Assegna squadra + bomber</div>
+            <div class="fx-form-grid">
+              <label class="fx-field"><span>Squadra europea</span>
+                <select id="adm-ovr-squadra" class="scelta-select"><option value="">— Squadra —</option>${sqOptSel(uSc.squadraId)}</select></label>
+              <label class="fx-field"><span>Squadra del bomber</span>
+                <select id="adm-ovr-bsq" class="scelta-select" onchange="admBomberSqChange()"><option value="">— Squadra —</option>${sqOptSel(uBomberTeam)}</select></label>
+              <label class="fx-field"><span>Bomber</span>
+                <select id="adm-ovr-bplayer" class="scelta-select"><option value="">— Bomber —</option>${bomberPlayersOpts(uBomberTeam, uSc.giocatoreId)}</select></label>
+            </div>
+            <div class="admin-actions"><button class="btn-secondary" onclick="admSetScelta()"><span class="material-icons-round">how_to_reg</span> Assegna scelta</button></div>
+          </div>
+
+          <div class="fx-block">
+            <div class="fx-block-title">➕ Rettifica punti <span class="fx-block-hint">— sommato al totale in classifica (anche negativo)</span></div>
+            <div class="fx-inline">
+              <input type="number" id="adm-ovr-pts" value="${uAdjust}" placeholder="0" style="${numStyle}">
+              <button class="btn-secondary" onclick="admSetPoints()"><span class="material-icons-round">save</span> Salva rettifica</button>
+            </div>
+          </div>
+
+          <div class="fx-block">
+            <div class="fx-block-title">✏️ Sovrascrivi pronostico</div>
+            <div class="form-group"><label>Partita</label>
+              <select class="scelta-select" onchange="admSelectFx(this.value)"><option value="">— Scegli partita —</option>${fxOptsSel(admSel.fx)}</select>
+            </div>
+            ${admSel.fx ? `
+              <div class="fx-form-grid">
+                <label class="fx-field"><span>Secco</span><select id="adm-ovr-secco" class="scelta-select"><option value="">—</option>${['1','X','2'].map(x => `<option ${uPred.secco === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+                <label class="fx-field"><span>Tri esito</span><select id="adm-ovr-te" class="scelta-select"><option value="">—</option>${['1','X','2'].map(x => `<option ${uPred.triEsito === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+                <label class="fx-field"><span>Tri gol</span><select id="adm-ovr-tg" class="scelta-select"><option value="">—</option>${['GG','NG'].map(x => `<option ${uPred.triGgng === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+                <label class="fx-field"><span>Tri O/U 2.5</span><select id="adm-ovr-to" class="scelta-select"><option value="">—</option>${[['O25','Over'],['U25','Under']].map(([v,l]) => `<option value="${v}" ${uPred.triOu === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+                <label class="fx-field"><span>Esatto casa</span><input type="number" id="adm-ovr-eh" min="0" value="${uPred.esattoH ?? ''}" style="${numStyle}"></label>
+                <label class="fx-field"><span>Esatto ospite</span><input type="number" id="adm-ovr-ea" min="0" value="${uPred.esattoA ?? ''}" style="${numStyle}"></label>
+                <label class="fx-field"><span>Marcatore</span><select id="adm-ovr-marc" class="scelta-select"><option value="">— Nessuno —</option>${marcOptsOvr}</select></label>
+              </div>
+              <div class="admin-actions"><button class="btn-secondary" onclick="admSavePred()"><span class="material-icons-round">save</span> Salva pronostico</button></div>
+            ` : ''}
+          </div>
+        ` : '<p class="admin-hint">Seleziona un partecipante per assegnargli scelta, punti o pronostici.</p>'}
+      </div>
+    </div>` : '';
+
+  const resetSection = S.isAdmin ? `
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('reset')">
+        <h3>⚠️ Reset lega</h3>
+        <span class="admin-toggle-icon material-icons-round" id="adm-icon-reset">expand_more</span>
+      </div>
+      <div class="admin-section-body closed" id="adm-body-reset">
+        <p class="admin-hint">Azioni distruttive con conferma. Il calendario partite e le deadline restano.</p>
+        <div class="admin-actions" style="flex-wrap:wrap;gap:.5rem">
+          <button class="btn-danger" onclick="admResetScelte()"><span class="material-icons-round">group_off</span> Reset scelte</button>
+          <button class="btn-danger" onclick="admResetPreds()"><span class="material-icons-round">backspace</span> Reset pronostici</button>
+          <button class="btn-danger" onclick="admResetResults()"><span class="material-icons-round">restart_alt</span> Reset risultati</button>
+          <button class="btn-danger" onclick="admResetPunti()"><span class="material-icons-round">exposure_zero</span> Reset punti</button>
+          <button class="btn-danger" onclick="admResetAll()"><span class="material-icons-round">delete_forever</span> Reset completo</button>
+        </div>
+      </div>
+    </div>` : '';
 
   const leagueSections = S.isAdmin ? `
 
@@ -1580,6 +1691,9 @@ function renderAdmin() {
           : `<p class="admin-hint">Nessuna deadline impostata.</p>`}
       </div>
     </div>
+
+    ${gestSection}
+    ${resetSection}
   ` : '';
 
   el.innerHTML = dbSection + leagueSections;
@@ -1794,6 +1908,154 @@ async function importBomberPoints() {
   loading(true);
   try { await db.ref(`pronostici/leghe/${S.user.legaId}/bomberPoints`).update(updates); toast(`✅ punti bomber aggiornati (${n})`, 'ok'); }
   catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+/* ═══════════════════════════════════════════════════════
+   ADMIN — Gestione partecipanti (override) e Reset lega
+═══════════════════════════════════════════════════════ */
+function admSelectUser(u) { admSel.user = u || null; admSel.fx = null; renderAdmin(); }
+function admSelectFx(fx)  { admSel.fx = fx || null; renderAdmin(); }
+
+// Ripopola il select del bomber in base alla squadra scelta (senza re-render)
+function admBomberSqChange() {
+  const sq  = document.getElementById('adm-ovr-bsq')?.value || '';
+  const sel = document.getElementById('adm-ovr-bplayer');
+  if (!sel) return;
+  const players = Object.entries(S.database.giocatori)
+    .filter(([, g]) => g.squadraId === sq)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+  sel.innerHTML = '<option value="">— Bomber —</option>' +
+    players.map(([id, g]) => `<option value="${esc(id)}">${esc(g.nome)}</option>`).join('');
+}
+
+// Assegna (override) squadra + bomber a un partecipante
+async function admSetScelta() {
+  if (!S.isAdmin || !admSel.user) return toast('Seleziona un partecipante', 'err');
+  const squadraId   = document.getElementById('adm-ovr-squadra')?.value;
+  const giocatoreId = document.getElementById('adm-ovr-bplayer')?.value;
+  if (!squadraId || !giocatoreId) return toast('Scegli squadra e bomber', 'err');
+  const squadra = S.database.squadre[squadraId], giocatore = S.database.giocatori[giocatoreId];
+  if (!squadra || !giocatore) return toast('Dati non validi', 'err');
+  const target = admSel.user;
+  const old = S.scelteStagionali?.[target] || {};
+  const updates = {
+    [`scelteStagionali/${target}`]: {
+      squadraId, squadraNome: squadra.nome, competizione: squadra.competizione,
+      giocatoreId, giocatoreName: giocatore.nome, setAt: Date.now(), byAdmin: true
+    }
+  };
+  if (old.squadraId   && old.squadraId   !== squadraId)   updates[`scelteLocks/squadre/${old.squadraId}`]     = null;
+  if (old.giocatoreId && old.giocatoreId !== giocatoreId) updates[`scelteLocks/giocatori/${old.giocatoreId}`] = null;
+  updates[`scelteLocks/squadre/${squadraId}`]     = target;
+  updates[`scelteLocks/giocatori/${giocatoreId}`] = target;
+  loading(true);
+  try { await db.ref(`pronostici/leghe/${S.user.legaId}`).update(updates); toast('Scelta assegnata', 'ok'); }
+  catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+// Rettifica punti manuale (anche negativa) per un partecipante
+async function admSetPoints() {
+  if (!S.isAdmin || !admSel.user) return;
+  const raw = document.getElementById('adm-ovr-pts')?.value;
+  const val = Number(raw);
+  if (raw === '' || isNaN(val)) return toast('Inserisci un numero', 'err');
+  loading(true);
+  try { await db.ref(`pronostici/leghe/${S.user.legaId}/pointsAdjust/${admSel.user}`).set(val); toast('Rettifica salvata', 'ok'); }
+  catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+// Sovrascrive il pronostico di un partecipante su una partita
+async function admSavePred() {
+  if (!S.isAdmin || !admSel.user || !admSel.fx) return toast('Seleziona partecipante e partita', 'err');
+  const g = id => document.getElementById(id)?.value || '';
+  const eh = g('adm-ovr-eh'), ea = g('adm-ovr-ea');
+  const hasEsatto = eh !== '' && ea !== '';
+  const pred = {
+    secco    : g('adm-ovr-secco') || null,
+    triEsito : g('adm-ovr-te') || null,
+    triGgng  : g('adm-ovr-tg') || null,
+    triOu    : g('adm-ovr-to') || null,
+    esattoH  : hasEsatto ? Number(eh) : null,
+    esattoA  : hasEsatto ? Number(ea) : null,
+    marcatore: g('adm-ovr-marc') || null,
+    updatedAt: Date.now(), byAdmin: true
+  };
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${admSel.fx}/preds/${admSel.user}`).set(pred);
+    toast('Pronostico sovrascritto', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+// ── Reset lega ───────────────────────────────────────────────────────────────
+async function admResetScelte() {
+  if (!S.isAdmin) return;
+  if (!confirm('Azzerare TUTTE le scelte (squadra + bomber) di tutti i partecipanti?')) return;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}`).update({ scelteStagionali: null, scelteLocks: null });
+    toast('Scelte azzerate', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function admResetPreds() {
+  if (!S.isAdmin) return;
+  if (!confirm('Azzerare TUTTI i pronostici partita di tutti i partecipanti?')) return;
+  const updates = {};
+  for (const id of Object.keys(S.fixtures || {})) updates[`${id}/preds`] = null;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates);
+    toast('Pronostici azzerati', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function admResetResults() {
+  if (!S.isAdmin) return;
+  if (!confirm('Azzerare i risultati di tutte le partite (tornano "in programma")?')) return;
+  const updates = {};
+  for (const id of Object.keys(S.fixtures || {})) {
+    updates[`${id}/homeGoals`] = null;
+    updates[`${id}/awayGoals`] = null;
+    updates[`${id}/scorers`]   = null;
+    updates[`${id}/status`]    = 'scheduled';
+  }
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates);
+    toast('Risultati azzerati', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function admResetPunti() {
+  if (!S.isAdmin) return;
+  if (!confirm('Azzerare i punti bomber e le rettifiche manuali?')) return;
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}`).update({ bomberPoints: null, pointsAdjust: null });
+    toast('Punti azzerati', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+async function admResetAll() {
+  if (!S.isAdmin) return;
+  if (!confirm('RESET COMPLETO: azzera scelte, pronostici, risultati e punti di tutta la lega. Il calendario partite e le deadline restano. Procedere?')) return;
+  const fxUpd = {};
+  for (const id of Object.keys(S.fixtures || {})) {
+    fxUpd[`${id}/preds`]     = null;
+    fxUpd[`${id}/homeGoals`] = null;
+    fxUpd[`${id}/awayGoals`] = null;
+    fxUpd[`${id}/scorers`]   = null;
+    fxUpd[`${id}/status`]    = 'scheduled';
+  }
+  loading(true);
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}`).update({
+      scelteStagionali: null, scelteLocks: null, bomberPoints: null, pointsAdjust: null
+    });
+    if (Object.keys(fxUpd).length) await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(fxUpd);
+    toast('Reset completo eseguito', 'ok', 4000);
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
 async function copyLegaId() {
