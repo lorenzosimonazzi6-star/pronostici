@@ -1048,10 +1048,10 @@ function renderProfilo() {
 
   if (S.miaScelta) {
     html += `<div class="scelta-banner">
-      <h3>🏟️ La tua scelta stagionale</h3>
+      <h3>🏆 La tua squadra e bomber</h3>
       ${countdownBanner}
       <div class="scelta-chosen">
-        <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')}</span>
+        <span class="badge-team">⚽ ${esc(S.miaScelta.squadraNome || '?')} <small style="opacity:.7">(${esc(S.miaScelta.competizione || '')})</small></span>
         <span class="badge-team">🎯 ${esc(S.miaScelta.giocatoreName || '?')}</span>
       </div>
       ${scaduta
@@ -1075,7 +1075,7 @@ function renderProfilo() {
   }
 
   html += `<div class="scelta-banner">
-    <h3>🏟️ Scegli la tua squadra e giocatore stagionali</h3>
+    <h3>🏆 Scegli la tua squadra europea e il bomber</h3>
     ${countdownBanner}
     <div class="form-group" style="margin-bottom:.5rem">
       <label>Competizione</label>
@@ -1085,14 +1085,21 @@ function renderProfilo() {
       </select>
     </div>
     <div class="form-group" id="scelta-squadra-group" style="display:none;margin-bottom:.5rem">
-      <label>La tua squadra stagionale</label>
-      <select id="scelta-squadra" class="scelta-select" onchange="onSceltaSquadraChange()">
+      <label>La tua squadra (Champions / Europa / Conference)</label>
+      <select id="scelta-squadra" class="scelta-select">
         <option value="">— Scegli squadra —</option>
       </select>
     </div>
     <div id="scelta-giocatore-block" style="display:none">
-      <p class="admin-hint" style="margin:.25rem 0">Il tuo giocatore — filtra per squadra e ruolo:</p>
+      <p class="admin-hint" style="margin:.25rem 0">Il tuo <strong>bomber</strong> stagionale — un giocatore qualsiasi (+3 in ogni partita in cui segna). Filtra e cerca:</p>
       <div class="form-row">
+        <div class="form-group" style="margin-bottom:.5rem">
+          <label>Competizione</label>
+          <select id="scelta-bcomp" class="scelta-select" onchange="onBomberCompChange()">
+            <option value="">Tutte</option>
+            ${competizioni.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+          </select>
+        </div>
         <div class="form-group" style="margin-bottom:.5rem">
           <label>Squadra</label>
           <select id="scelta-fsquadra" class="scelta-select" onchange="refreshSceltaGiocatori()">
@@ -1111,11 +1118,11 @@ function renderProfilo() {
         </div>
       </div>
       <div class="form-group" style="margin-bottom:.5rem">
-        <label>Giocatore</label>
+        <label>Bomber</label>
         <input type="text" id="scelta-gio-search" class="scelta-select" style="margin-bottom:.4rem"
                placeholder="🔎 Cerca per nome…" oninput="refreshSceltaGiocatori()">
         <select id="scelta-giocatore" class="scelta-select" size="8">
-          <option value="">— Scegli giocatore —</option>
+          <option value="">— Scegli bomber —</option>
         </select>
       </div>
     </div>
@@ -1160,29 +1167,31 @@ function onSceltaCompChange(comp) {
       const t = taken.teams.has(id);
       return `<option value="${esc(id)}" ${t ? 'disabled' : ''}>${esc(s.nome)}${t ? ' — già scelta' : ''}</option>`;
     }).join('');
-  // Filtro squadra per il giocatore: tutte le squadre della competizione (anche quelle "prese" come team)
-  const fsq = document.getElementById('scelta-fsquadra');
-  if (fsq) fsq.innerHTML = '<option value="">Tutte le squadre</option>' +
-    squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+  if (gblock) gblock.style.display = '';
+  onBomberCompChange();   // il bomber è indipendente: popola i suoi filtri
+}
+
+// Filtri del bomber (indipendente dalla squadra scelta): popola le squadre della competizione bomber
+function onBomberCompChange() {
+  const bcomp = document.getElementById('scelta-bcomp')?.value || '';
+  const fsq   = document.getElementById('scelta-fsquadra');
+  if (fsq) {
+    const squadre = Object.entries(S.database.squadre)
+      .filter(([, s]) => !bcomp || s.competizione === bcomp)
+      .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+    fsq.innerHTML = '<option value="">Tutte le squadre</option>' +
+      squadre.map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
+  }
   const fruolo = document.getElementById('scelta-fruolo');
   if (fruolo) fruolo.value = '';
   const gsearch = document.getElementById('scelta-gio-search');
   if (gsearch) gsearch.value = '';
-  if (gblock) gblock.style.display = '';
   refreshSceltaGiocatori();
 }
 
-// Quando scegli la tua squadra, il filtro-giocatori si posiziona su di essa (modificabile)
-function onSceltaSquadraChange() {
-  const yourTeam = document.getElementById('scelta-squadra')?.value || '';
-  const fsq = document.getElementById('scelta-fsquadra');
-  if (fsq) fsq.value = yourTeam;
-  refreshSceltaGiocatori();
-}
-
-// Ricostruisce la lista giocatori filtrata per competizione + squadra + ruolo + testo di ricerca
+// Ricostruisce la lista bomber (qualsiasi giocatore) filtrata per competizione + squadra + ruolo + testo
 function refreshSceltaGiocatori() {
-  const comp   = document.getElementById('scelta-comp')?.value || '';
+  const bcomp  = document.getElementById('scelta-bcomp')?.value || '';
   const fsq    = document.getElementById('scelta-fsquadra')?.value || '';
   const fruolo = document.getElementById('scelta-fruolo')?.value || '';
   const sel    = document.getElementById('scelta-giocatore');
@@ -1191,19 +1200,24 @@ function refreshSceltaGiocatori() {
     .replace(/ð/g,'d').replace(/þ/g,'th').replace(/ø/g,'o').replace(/ł/g,'l')
     .replace(/æ/g,'ae').replace(/œ/g,'oe').replace(/ı/g,'i').replace(/ß/g,'ss');
   const q = norm(document.getElementById('scelta-gio-search')?.value || '').trim();
-  const teamsInComp = new Set(
+  const okSquadre = new Set(
     Object.entries(S.database.squadre)
-      .filter(([, s]) => s.competizione === comp)
+      .filter(([, s]) => !bcomp || s.competizione === bcomp)
       .map(([id]) => id)
   );
   const taken = getTakenScelte();
   const giocatori = Object.entries(S.database.giocatori || {})
-    .filter(([, g]) => teamsInComp.has(g.squadraId))
+    .filter(([, g]) => okSquadre.has(g.squadraId))
     .filter(([, g]) => !fsq || g.squadraId === fsq)
     .filter(([, g]) => !fruolo || g.ruolo === fruolo)
     .filter(([, g]) => !q || norm(g.nome).includes(q))
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
-  sel.innerHTML = '<option value="">— Scegli giocatore —</option>' +
+  // Cap per non renderizzare migliaia di opzioni: se troppi e nessuna ricerca, invita a filtrare
+  if (giocatori.length > 300 && !q && !fsq) {
+    sel.innerHTML = `<option value="">${giocatori.length} giocatori — affina con competizione/squadra/ruolo o cerca per nome</option>`;
+    return;
+  }
+  sel.innerHTML = '<option value="">— Scegli bomber —</option>' +
     giocatori.map(([id, g]) => {
       const t = taken.players.has(id);
       return `<option value="${esc(id)}" ${t ? 'disabled' : ''}>${esc(g.nome)} — ${esc(g.squadraNome || '')}${g.ruolo ? ' (' + esc(g.ruolo) + ')' : ''}${t ? ' — già scelto' : ''}</option>`;
