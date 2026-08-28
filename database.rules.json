@@ -54,6 +54,7 @@
           },
 
           "scelteStagionali": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
             "$puid": {
               ".write": "auth != null && ((root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid) || ($puid === auth.uid && (!root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').exists() || now < root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').val()) && (!newData.exists() || ((!root.child('pronostici/leghe/' + $legaId + '/scelteLocks/squadre/' + newData.child('squadraId').val()).exists() || root.child('pronostici/leghe/' + $legaId + '/scelteLocks/squadre/' + newData.child('squadraId').val()).val() === auth.uid) && (!root.child('pronostici/leghe/' + $legaId + '/scelteLocks/giocatori/' + newData.child('giocatoreId').val()).exists() || root.child('pronostici/leghe/' + $legaId + '/scelteLocks/giocatori/' + newData.child('giocatoreId').val()).val() === auth.uid)))))"
             }
@@ -79,6 +80,7 @@
           },
 
           "scelteLocks": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
             "squadre": {
               "$sqId": {
                 ".write": "auth != null && ((root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid) || ((!data.exists() || data.val() === auth.uid) && (!newData.exists() || newData.val() === auth.uid)))"
