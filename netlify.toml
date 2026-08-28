@@ -1,6 +1,13 @@
 [build]
   publish = "."
 
+[build.environment]
+  # La Firebase Web API key (AIzaSy...) e la databaseURL sono config client PUBBLICHE
+  # (protette dalle Security Rules), non segreti: disattiviamo lo smart detection che
+  # le flagga per pattern. La scansione dei VALORI delle env var (RAPIDAPI_KEY,
+  # FIREBASE_SERVICE_ACCOUNT, ...) resta attiva e continua a proteggere i veri segreti.
+  SECRETS_SCAN_SMART_DETECTION_ENABLED = "false"
+
 [functions]
   directory = "netlify/functions"
 
