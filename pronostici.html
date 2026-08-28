@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=17">
+  <link rel="stylesheet" href="pronostici.css?v=19">
 </head>
 <body>
 
@@ -178,22 +178,16 @@
     <!-- Main Content -->
     <main id="main-content">
 
-      <!-- ── SCHEDINA ── -->
+      <!-- ── LA MIA SQUADRA ── -->
       <div id="tab-schedina" class="tab-panel active">
         <div id="scelta-stagionale-banner"></div>
         <div class="panel-header">
-          <h2>Schedina</h2>
-          <div class="round-filter">
-            <span class="material-icons-round">filter_list</span>
-            <select id="round-select" onchange="onRoundChange(this.value)">
-              <option value="">— Giornata —</option>
-            </select>
-          </div>
+          <h2>La mia squadra</h2>
         </div>
         <div id="schedina-content">
           <div class="empty-state">
-            <span class="material-icons-round">receipt_long</span>
-            <p>Nessuna schedina disponibile</p>
+            <span class="material-icons-round">sports_soccer</span>
+            <p>Scegli la tua squadra e il bomber dal tab Profilo</p>
           </div>
         </div>
       </div>
@@ -207,25 +201,6 @@
           <div class="empty-state">
             <span class="material-icons-round">leaderboard</span>
             <p>Nessun punteggio ancora</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- ── CALENDARIO ── -->
-      <div id="tab-calendario" class="tab-panel">
-        <div class="panel-header">
-          <h2>Sfide Dirette</h2>
-          <div class="round-filter">
-            <span class="material-icons-round">filter_list</span>
-            <select id="cal-round-select" onchange="renderCalendario(this.value)">
-              <option value="standing">Classifica Sfide</option>
-            </select>
-          </div>
-        </div>
-        <div id="calendario-content">
-          <div class="empty-state">
-            <span class="material-icons-round">calendar_month</span>
-            <p>Calendario non ancora generato</p>
           </div>
         </div>
       </div>
@@ -254,50 +229,36 @@
         <div class="regolamento-body">
           <section class="reg-section">
             <h3>🎯 Obiettivo</h3>
-            <p>Ogni giornata pronostica le <strong>10 partite</strong> della schedina (si giocano nel weekend) e accumula punti. La schedina è <strong>al buio</strong>: non conosci l'avversario, quindi giochi liberamente e nessuno può giocare "a specchio". Ogni giornata sei comunque abbinato a un avversario in un girone all'italiana (andata e ritorno).</p>
+            <p>Ognuno sceglie <strong>una squadra europea</strong> (Champions, Europa o Conference League) e un <strong>bomber</strong> per la stagione. A ogni partita della tua squadra pronostichi l'esito e accumuli punti; vince chi ha il <strong>totale punti</strong> più alto a fine stagione. Nessuno scontro diretto: è una classifica cumulativa a punti.</p>
           </section>
           <section class="reg-section">
-            <h3>🃏 Le giocate delle 10 partite</h3>
-            <p>Su ogni partita giochi un <strong>pronostico secco</strong> <span class="badge-type s1">1</span> <span class="badge-type sx">X</span> <span class="badge-type s2">2</span> → <strong>1 punto</strong> se giusto. In più, per schedina, hai queste giocate <em>facoltative</em> (una ciascuna):</p>
+            <h3>🏟️ Scelta stagionale (squadra + bomber)</h3>
+            <p>Dal tab <em>Profilo</em>, entro la deadline fissata dall'admin, scegli:</p>
             <ul>
-              <li><strong>Doppia</strong> (1) <span class="badge-type dc">1X</span> <span class="badge-type dc">X2</span> <span class="badge-type dc">12</span> → <strong>1 punto</strong></li>
-              <li><strong>Speciale</strong> (1): <span class="badge-type sp">GG</span> <span class="badge-type sp">NG</span> <span class="badge-type sp">PARI</span> <span class="badge-type sp">DISPARI</span> <span class="badge-type sp">U/O 1.5</span> <span class="badge-type sp">U/O 2.5</span> <span class="badge-type sp">U/O 3.5</span> → <strong>1 punto</strong></li>
-              <li><strong>Combo</strong> (1): pronostico secco 1X2 <strong>+ 1 speciale</strong> sulla stessa partita → <strong>3 punti</strong> (tutto giusto)</li>
-              <li><strong>Tricombo</strong> (1): pronostico secco 1X2 <strong>+ 2 speciali</strong> sulla stessa partita → <strong>5 punti</strong> (tutto giusto)</li>
-              <li><strong>Marcatore</strong> (1): un giocatore delle due squadre che segna; <em>sostituisce</em> il pronostico di quella partita → <strong>3 punti</strong></li>
-              <li><strong>Jolly</strong> (1): marca una partita qualsiasi; se il pronostico è giusto vale <strong>3 punti</strong> (anche se è una doppia). Non può stare su una combo/tricombo.</li>
+              <li><strong>Squadra europea</strong> — scelta <strong>unica</strong> per lega: nessun altro può prendere la tua stessa squadra.</li>
+              <li><strong>Bomber</strong> — un giocatore qualsiasi: ogni partita in cui segna vale <strong>+3 punti</strong> (anche doppietta o tripletta valgono comunque +3 per quella partita).</li>
             </ul>
-            <p class="reg-note">La combo/tricombo non può essere giocata sulla partita jolly né sulla partita bonus.</p>
+            <p class="reg-note">Se la tua squadra viene eliminata, puoi sceglierne una nuova mantenendo i punti già accumulati.</p>
           </section>
           <section class="reg-section">
-            <h3>🔥 Partita Bonus (da 3 punti)</h3>
-            <p>L'admin designa una partita bonus, uguale per tutti. Vale <strong>3 punti</strong> se il tuo pronostico su quella partita è giusto, con qualsiasi giocata <strong>tranne la combo</strong>. La jolly può stare anche sulla partita bonus.</p>
-          </section>
-          <section class="reg-section">
-            <h3>🏟️ Scelta stagionale (squadra + giocatore)</h3>
-            <p>Scegli dal tab <em>Profilo</em>, entro la deadline, una <strong>squadra</strong> e un <strong>giocatore</strong> per la stagione — scelta <strong>unica</strong> per lega (nessun altro può prenderli). Abilitano due box a parte, oltre alle 10 partite:</p>
+            <h3>🃏 Il pronostico della partita</h3>
+            <p>Per ogni partita della tua squadra pronostichi (prima del calcio d'inizio):</p>
             <ul>
-              <li><strong>Box squadra:</strong> nelle giornate in cui la tua squadra gioca, pronostichi <strong>risultato esatto (8 pt)</strong>, combo esito+GG/NG+U/O (<strong>5 pt</strong>), marcatore delle due squadre (<strong>3 pt</strong>).</li>
-              <li><strong>Box giocatore:</strong> nelle giornate in cui la squadra del tuo giocatore gioca, puoi pronosticare che segni → <strong>3 punti</strong>.</li>
+              <li><strong>Risultato esatto</strong> → <strong>8 punti</strong></li>
+              <li><strong>Pronostico secco</strong> <span class="badge-type s1">1</span> <span class="badge-type sx">X</span> <span class="badge-type s2">2</span> → <strong>1 punto</strong></li>
+              <li><strong>Combo</strong>: esito 1X2 <strong>+ 1 speciale</strong> → <strong>3 punti</strong> (tutto giusto)</li>
+              <li><strong>Tricombo</strong>: esito 1X2 <strong>+ 2 speciali</strong> → <strong>5 punti</strong> (tutto giusto)</li>
+              <li><strong>Marcatore libero</strong>: un giocatore delle due squadre che segna in quella partita → <strong>3 punti</strong></li>
             </ul>
+            <p>Speciali disponibili: <span class="badge-type sp">GG</span> <span class="badge-type sp">NG</span> <span class="badge-type sp">PARI</span> <span class="badge-type sp">DISPARI</span> <span class="badge-type sp">U/O 1.5</span> <span class="badge-type sp">U/O 2.5</span> <span class="badge-type sp">U/O 3.5</span>. I punti delle voci giuste si sommano.</p>
           </section>
           <section class="reg-section">
-            <h3>⚔️ Sfide Dirette</h3>
-            <p>Ogni giornata è abbinata a uno scontro diretto (girone all'italiana, andata e ritorno):</p>
-            <ul>
-              <li>Chi fa più punti schedina: <strong>3 punti sfida</strong></li>
-              <li>Parità di punti schedina: <strong>1 punto sfida a testa</strong></li>
-              <li>Chi ne fa meno: <strong>0 punti sfida</strong></li>
-              <li>Chi <strong>non invia</strong> la schedina perde a tavolino: 0 punti sfida, l'avversario che ha inviato ne prende 3.</li>
-            </ul>
-          </section>
-          <section class="reg-section">
-            <h3>🕶️ Schedina al buio</h3>
-            <p>Non vedi i pronostici né il nome dell'avversario finché non escono i risultati. Non ci sono vincoli "anti-specchio": ognuno gioca come vuole, il risultato resta aperto fino all'ultimo.</p>
+            <h3>🏆 Classifica</h3>
+            <p>La classifica somma, per ogni partecipante, i punti dei pronostici partita più i punti del bomber stagionale. Aggiornata a ogni giornata importata dall'admin.</p>
           </section>
           <section class="reg-section">
             <h3>🔒 Invio definitivo</h3>
-            <p>La schedina (con box squadra e box giocatore, se attivi) si invia <strong>tutta insieme</strong>. Una volta inviato, il pronostico non è più modificabile. Dopo la deadline impostata dall'admin non è più possibile inviare.</p>
+            <p>Il pronostico di ogni partita si invia prima del calcio d'inizio. Una volta inviato non è più modificabile.</p>
           </section>
         </div>
       </div>
@@ -331,7 +292,6 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=17"></script>
-  <datalist id="squadre-datalist"></datalist>
+  <script src="pronostici-app.js?v=19"></script>
 </body>
 </html>

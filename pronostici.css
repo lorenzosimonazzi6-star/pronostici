@@ -626,33 +626,10 @@ input, select, button { font-family: inherit; font-size: 1rem; }
   padding: 0.9rem;
   transition: border-color .2s;
 }
-.match-card.bonus-match { border-color: var(--accent2); background: rgba(255,0,91,.04); }
-.match-card.jolly-match { border-color: var(--gold);    background: rgba(255,215,0,.04); }
 
 .match-card-header { margin-bottom: 0.6rem; }
 
 .match-badges { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
-
-.badge-bonus {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  background: rgba(255,0,91,.2);
-  border: 1px solid var(--accent2);
-  color: var(--accent2);
-  border-radius: 20px;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-.badge-jolly {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  background: rgba(255,215,0,.15);
-  border: 1px solid var(--gold);
-  color: var(--gold);
-  border-radius: 20px;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
 
 .match-teams-row {
   display: flex;
@@ -782,29 +759,6 @@ input, select, button { font-family: inherit; font-size: 1rem; }
   font-size: 0.75rem;
   font-weight: 700;
 }
-
-/* ── JOLLY TOGGLE ──────────────────────────────── */
-
-.jolly-toggle { margin-top: 0.4rem; }
-
-.btn-jolly {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.3rem 0.8rem;
-  border: 1px dashed var(--border2);
-  border-radius: 20px;
-  background: transparent;
-  color: var(--text3);
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all .2s;
-}
-.btn-jolly:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
-.btn-jolly.selected   { border-color: var(--gold); color: var(--gold); border-style: solid; background: rgba(255,215,0,.08); }
-.btn-jolly.blocked    { opacity: .4; cursor: not-allowed; }
-.btn-jolly:disabled   { opacity: .4; cursor: not-allowed; }
 
 /* ── SUBMIT SECTION ────────────────────────────── */
 

@@ -53,33 +53,6 @@
             }
           },
 
-          "calendario": {
-            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
-          },
-
-          "database": {
-            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
-          },
-
-          "sfide": {
-            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
-          },
-
-          "standing": {
-            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
-          },
-
-          "jolly": {
-            "$round": {
-              "$pairKey": {
-                ".write": "auth != null && $pairKey.contains(auth.uid)",
-                "$puid": {
-                  ".validate": "$puid === auth.uid || (data.exists() && data.val() === newData.val())"
-                }
-              }
-            }
-          },
-
           "scelteStagionali": {
             "$puid": {
               ".write": "auth != null && $puid === auth.uid && (!root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').exists() || now < root.child('pronostici/leghe/' + $legaId + '/info/sceltaDeadline').val())"
@@ -97,6 +70,10 @@
             }
           },
 
+          "bomberPoints": {
+            ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid"
+          },
+
           "scelteLocks": {
             "squadre": {
               "$sqId": {
@@ -106,24 +83,6 @@
             "giocatori": {
               "$gId": {
                 ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && (!newData.exists() || newData.val() === auth.uid)"
-              }
-            }
-          },
-
-          "schedine": {
-            "$schId": {
-              ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
-
-              "predictions": {
-                "$puid": {
-                  ".write": "auth != null && $puid === auth.uid && !data.exists() && now < root.child('pronostici/leghe/' + $legaId + '/schedine/' + $schId + '/info/deadline').val()"
-                }
-              },
-
-              "comboPreds": {
-                "$puid": {
-                  ".write": "auth != null && $puid === auth.uid && !data.exists() && now < root.child('pronostici/leghe/' + $legaId + '/schedine/' + $schId + '/info/deadline').val()"
-                }
               }
             }
           }
