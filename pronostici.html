@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=22">
+  <link rel="stylesheet" href="pronostici.css?v=23">
 </head>
 <body>
 
@@ -242,23 +242,22 @@
           </section>
           <section class="reg-section">
             <h3>🃏 Il pronostico della partita</h3>
-            <p>Per ogni partita della tua squadra pronostichi (prima del calcio d'inizio):</p>
+            <p>Per ogni partita della tua squadra hai <strong>quattro sezioni indipendenti</strong>: puoi compilarne una, alcune o tutte. I punti delle sezioni azzeccate <strong>si sommano</strong>.</p>
             <ul>
-              <li><strong>Risultato esatto</strong> → <strong>8 punti</strong></li>
-              <li><strong>Pronostico secco</strong> <span class="badge-type s1">1</span> <span class="badge-type sx">X</span> <span class="badge-type s2">2</span> → <strong>1 punto</strong></li>
-              <li><strong>Combo</strong>: esito 1X2 <strong>+ 1 speciale</strong> → <strong>3 punti</strong> (tutto giusto)</li>
-              <li><strong>Tricombo</strong>: esito 1X2 <strong>+ 2 speciali</strong> → <strong>5 punti</strong> (tutto giusto)</li>
-              <li><strong>Marcatore libero</strong>: un giocatore delle due squadre che segna in quella partita → <strong>3 punti</strong></li>
+              <li><strong>1️⃣ Pronostico secco</strong> <span class="badge-type s1">1</span> <span class="badge-type sx">X</span> <span class="badge-type s2">2</span> → <strong>1 punto</strong></li>
+              <li><strong>🎯 Tricombo</strong>: esito <span class="badge-type s1">1</span><span class="badge-type sx">X</span><span class="badge-type s2">2</span> + <span class="badge-type sp">GG</span>/<span class="badge-type sp">NG</span> + <span class="badge-type sp">Over</span>/<span class="badge-type sp">Under 2.5</span>, tutto giusto → <strong>5 punti</strong></li>
+              <li><strong>🎯 Risultato esatto</strong> → <strong>8 punti</strong></li>
+              <li><strong>⚽ Marcatore</strong>: un giocatore delle due squadre che segna in quella partita → <strong>3 punti</strong></li>
             </ul>
-            <p>Speciali disponibili: <span class="badge-type sp">GG</span> <span class="badge-type sp">NG</span> <span class="badge-type sp">PARI</span> <span class="badge-type sp">DISPARI</span> <span class="badge-type sp">U/O 1.5</span> <span class="badge-type sp">U/O 2.5</span> <span class="badge-type sp">U/O 3.5</span>. I punti delle voci giuste si sommano.</p>
+            <p class="reg-note">Massimo su una singola partita: 1 + 5 + 8 + 3 = <strong>17 punti</strong>.</p>
+          </section>
+          <section class="reg-section">
+            <h3>⏰ Deadline e modifiche</h3>
+            <p>Ogni pronostico è <strong>modificabile</strong> fino alla <strong>deadline della giornata</strong> (l'inizio della giornata di coppa), impostata dall'admin. Fino ad allora puoi cambiarlo quante volte vuoi; dopo la deadline si blocca.</p>
           </section>
           <section class="reg-section">
             <h3>🏆 Classifica</h3>
-            <p>La classifica somma, per ogni partecipante, i punti dei pronostici partita più i punti del bomber stagionale. Aggiornata a ogni giornata importata dall'admin.</p>
-          </section>
-          <section class="reg-section">
-            <h3>🔒 Invio definitivo</h3>
-            <p>Il pronostico di ogni partita si invia prima del calcio d'inizio. Una volta inviato non è più modificabile.</p>
+            <p>La classifica mostra il <strong>totale punti</strong> di ogni partecipante: pronostici partita azzeccati + punti del bomber stagionale. I risultati e i marcatori vengono recepiti <strong>automaticamente da SofaScore</strong> al termine di ogni giornata.</p>
           </section>
         </div>
       </div>
@@ -292,6 +291,6 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=22"></script>
+  <script src="pronostici-app.js?v=23"></script>
 </body>
 </html>
