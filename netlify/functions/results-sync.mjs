@@ -8,13 +8,15 @@
 // chiamata a SofaScore (costo RapidAPI ~zero fuori dalle giornate).
 //
 // Variabili d'ambiente (Netlify → Site settings → Environment variables):
-//   RAPIDAPI_KEY         chiave RapidAPI per host sofascore.p.rapidapi.com
-//   FIREBASE_DB_SECRET   "Database secret" legacy del Realtime Database (scrittura admin)
-//   FIREBASE_DB_URL      (opz.) URL del Realtime Database
-//   EURO_TOURNAMENTS     (opz.) id uniqueTournament europei, default "7,679,17015"
-//                        (Champions=7, Europa=679, Conference=17015)
-//   RESULT_DELAY_H       (opz.) ore dopo il kickoff prima di leggere il risultato, default 3
+//   RAPIDAPI_KEY               chiave RapidAPI per host sofascore.p.rapidapi.com
+//   FIREBASE_SERVICE_ACCOUNT   JSON del service account Firebase (grezzo o base64)
+//   FIREBASE_DB_URL            (opz.) URL del Realtime Database
+//   EURO_TOURNAMENTS           (opz.) id uniqueTournament europei, default "7,679,17015"
+//                              (Champions=7, Europa=679, Conference=17015)
+//   RESULT_DELAY_H             (opz.) ore dopo il kickoff prima di leggere il risultato, default 3
 // ─────────────────────────────────────────────────────────────────────────────
+
+import crypto from 'node:crypto';
 
 export const config = { schedule: '0 3 * * *' }; // ogni giorno 03:00 UTC (~04/05 CET)
 
@@ -22,23 +24,63 @@ const RAPID_HOST = 'sofascore.p.rapidapi.com';
 const RAPID_KEY  = process.env.RAPIDAPI_KEY;
 const DB_URL     = (process.env.FIREBASE_DB_URL
   || 'https://pronostici-eac95-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/$/, '');
-const DB_SECRET  = process.env.FIREBASE_DB_SECRET;
+const SA_RAW     = process.env.FIREBASE_SERVICE_ACCOUNT || '';
 const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
 const EURO_TOURNAMENTS = new Set(
   (process.env.EURO_TOURNAMENTS || '7,679,17015').split(',').map(s => Number(s.trim()))
 );
 const BOMBER_PTS_PER_MATCH = 3;
 
-// ── Firebase Realtime Database (REST) ────────────────────────────────────────
+// ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
+function serviceAccount() {
+  const json = SA_RAW.trim().startsWith('{') ? SA_RAW : Buffer.from(SA_RAW, 'base64').toString('utf8');
+  return JSON.parse(json);
+}
+
+// Access token OAuth2 (scope firebase.database) firmando un JWT col crypto nativo.
+let _token = null, _tokenExp = 0, _tokenInFlight = null;
+function accessToken() {
+  if (_token && Date.now() < _tokenExp - 60_000) return Promise.resolve(_token);
+  if (_tokenInFlight) return _tokenInFlight;
+  _tokenInFlight = fetchAccessToken().finally(() => { _tokenInFlight = null; });
+  return _tokenInFlight;
+}
+async function fetchAccessToken() {
+  const sa = serviceAccount();
+  const iat = Math.floor(Date.now() / 1000);
+  const claim = {
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat, exp: iat + 3600
+  };
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64(claim)}`;
+  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key, 'base64url');
+  const jwt = `${unsigned}.${sig}`;
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${jwt}`
+  });
+  if (!r.ok) throw new Error(`OAuth token → HTTP ${r.status} ${await r.text()}`);
+  const j = await r.json();
+  _token = j.access_token;
+  _tokenExp = Date.now() + (j.expires_in || 3600) * 1000;
+  return _token;
+}
+
 async function dbGet(path) {
-  const r = await fetch(`${DB_URL}/${path}.json?auth=${DB_SECRET}`);
+  const r = await fetch(`${DB_URL}/${path}.json`, {
+    headers: { Authorization: `Bearer ${await accessToken()}` }
+  });
   if (!r.ok) throw new Error(`DB GET ${path} → HTTP ${r.status}`);
   return r.json();
 }
 async function dbUpdate(path, data) {
-  const r = await fetch(`${DB_URL}/${path}.json?auth=${DB_SECRET}`, {
+  const r = await fetch(`${DB_URL}/${path}.json`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
   if (!r.ok) throw new Error(`DB PATCH ${path} → HTTP ${r.status}`);
@@ -141,8 +183,8 @@ async function bomberPoints(playerId, database) {
 
 // ── Handler ──────────────────────────────────────────────────────────────────
 export default async function handler() {
-  if (!RAPID_KEY || !DB_SECRET) {
-    console.error('results-sync: variabili d\'ambiente mancanti (RAPIDAPI_KEY / FIREBASE_DB_SECRET)');
+  if (!RAPID_KEY || !SA_RAW) {
+    console.error('results-sync: variabili d\'ambiente mancanti (RAPIDAPI_KEY / FIREBASE_SERVICE_ACCOUNT)');
     return new Response('missing env', { status: 500 });
   }
 

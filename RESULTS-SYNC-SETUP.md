@@ -16,16 +16,24 @@ L'import manuale via JSON nell'admin resta disponibile come fallback.
 Su [RapidAPI → SofaScore](https://rapidapi.com/) copia la tua **X-RapidAPI-Key**
 (host `sofascore.p.rapidapi.com`).
 
-## 2. Database secret Firebase
+## 2. Service account Firebase (metodo moderno, no dipendenze)
 
-La function scrive sul Realtime Database via REST usando un **Database secret** legacy
-(nessuna dipendenza npm da installare):
+La function scrive sul Realtime Database via REST autenticandosi con un **service
+account** (token OAuth2 firmato con il `crypto` nativo di Node — nessuna dipendenza npm,
+niente Database secret deprecato):
 
 1. Firebase Console → ⚙️ **Impostazioni progetto** → **Account di servizio** →
-   **Programmatic access** / **Segreti del database** → **Mostra** → copia il segreto.
-2. Se l'opzione non è visibile, abilita i *Legacy database secrets* dalla stessa pagina.
+   **Genera nuova chiave privata** → scarica il JSON.
+2. (Consigliato) codificalo in base64 su una riga, così è comodo da incollare:
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("serviceAccount.json"))   # Windows PowerShell
+   ```
+   ```bash
+   base64 -w0 serviceAccount.json      # Linux/Mac
+   ```
+   Puoi anche incollare il JSON grezzo: la function accetta entrambi.
 
-> Il segreto concede accesso admin al database: tienilo solo nelle env di Netlify,
+> Il service account concede accesso admin: tienilo **solo** nelle env di Netlify,
 > mai nel codice o nel repo.
 
 ## 3. Variabili d'ambiente su Netlify
@@ -35,7 +43,7 @@ Netlify → **Site settings → Environment variables**:
 | Nome | Valore |
 |---|---|
 | `RAPIDAPI_KEY` | la tua chiave RapidAPI |
-| `FIREBASE_DB_SECRET` | il Database secret legacy del punto 2 |
+| `FIREBASE_SERVICE_ACCOUNT` | il JSON del service account (base64 o grezzo) |
 | `FIREBASE_DB_URL` | *(opzionale)* URL del Realtime Database — default già impostato |
 | `EURO_TOURNAMENTS` | *(opzionale)* id competizioni, default `7,679,17015` (Champions, Europa, Conference) |
 | `RESULT_DELAY_H` | *(opzionale)* ore dopo il kickoff prima di leggere il risultato, default `3` |
