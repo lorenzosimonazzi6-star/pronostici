@@ -35,6 +35,19 @@ const SPECIAL_LABEL = {
   U15:'U1.5', O15:'O1.5', U25:'U2.5', O25:'O2.5', U35:'U3.5', O35:'O3.5'
 };
 
+// Le 8 giornate della fase campionato di Champions League 2026/27.
+// `def` = pre-compilazione (inizio giornata, primo giorno alle 18:45); l'admin può correggerla.
+const MATCHDAYS = [
+  { n: 1, label: '1ª giornata',  date: '8-9-10 set 2026', def: '2026-09-08T18:45' },
+  { n: 2, label: '2ª giornata',  date: '13-14 ott 2026',  def: '2026-10-13T18:45' },
+  { n: 3, label: '3ª giornata',  date: '20-21 ott 2026',  def: '2026-10-20T18:45' },
+  { n: 4, label: '4ª giornata',  date: '3-4 nov 2026',    def: '2026-11-03T18:45' },
+  { n: 5, label: '5ª giornata',  date: '24-25 nov 2026',  def: '2026-11-24T18:45' },
+  { n: 6, label: '6ª giornata',  date: '8-9 dic 2026',    def: '2026-12-08T18:45' },
+  { n: 7, label: '7ª giornata',  date: '19-20 gen 2027',  def: '2027-01-19T18:45' },
+  { n: 8, label: '8ª giornata',  date: '27 gen 2027',     def: '2027-01-27T18:45' }
+];
+
 const STORAGE_KEY = 'pron_v1';
 
 // Accesso superadmin nascosto: Ctrl+Shift+S → password. Qui è memorizzato solo
@@ -683,10 +696,14 @@ function computeFixturePoints(f, p) {
   return pts;
 }
 
-// Deadline entro cui pronosticare: la "deadline giornata" impostata dall'admin
-// (inizio della giornata di Champions) se presente, altrimenti il calcio d'inizio.
-function giornataDeadlineTs() { return S.legaInfo?.giornataDeadline || null; }
-function boxDeadline(f) { return giornataDeadlineTs() || f?.kickoff || 0; }
+// Deadline della singola giornata (n = 1..8), impostata dall'admin.
+function giornataDeadlineTs(n) { return S.legaInfo?.giornate?.[n]?.deadline || null; }
+// Deadline entro cui pronosticare una partita: la deadline della sua giornata se
+// impostata, altrimenti la vecchia deadline unica (fallback), altrimenti il calcio d'inizio.
+function boxDeadline(f) {
+  return (f?.giornata != null ? giornataDeadlineTs(f.giornata) : null)
+    || S.legaInfo?.giornataDeadline || f?.kickoff || 0;
+}
 function boxEditable(f) { return !!f && f.status !== 'finished' && Date.now() < boxDeadline(f); }
 
 function renderMiaSquadra() {
@@ -703,13 +720,14 @@ function renderMiaSquadra() {
   const next = upcoming[0] || null;
   const past = fx.filter(f => f.status === 'finished' || (f.kickoff || 0) <= now).sort((a, b) => (b.kickoff || 0) - (a.kickoff || 0));
 
-  const gd = giornataDeadlineTs();
+  const gd = next ? boxDeadline(next) : null;
   let html = `<div class="sch-header">
     <div class="sch-meta">
       <span class="badge-round">⚽ ${esc(S.miaScelta.squadraNome)}</span>
       <span class="badge-round">🎯 ${esc(S.miaScelta.giocatoreName)}</span>
+      ${next?.giornata != null ? `<span class="badge-round">📅 ${next.giornata}ª giornata</span>` : ''}
     </div>
-    ${gd ? `<p style="font-size:.8rem;color:var(--text3);margin-top:.35rem">⏰ Pronostici modificabili fino a <strong>${fmtDateFull(gd)}</strong> (inizio giornata)</p>` : ''}
+    ${gd ? `<p style="font-size:.8rem;color:var(--text3);margin-top:.35rem">⏰ Pronostici modificabili fino a <strong>${fmtDateFull(gd)}</strong></p>` : ''}
   </div>`;
 
   html += next
@@ -1242,31 +1260,21 @@ async function clearSceltaDeadline() {
   }
 }
 
-// ── Admin: deadline della giornata (inizio Champions) — blocca i pronostici partita ──
-async function saveGiornataDeadline() {
+// ── Admin: deadline delle 8 giornate (inizio Champions) — bloccano i pronostici partita ──
+async function saveGiornateDeadlines() {
   if (!S.isAdmin) return toast('Solo l\'admin di lega', 'err');
-  const v = document.getElementById('adm-gio-deadline')?.value;
-  if (!v) return toast('Imposta una data e ora', 'err');
-  const ts = new Date(v).getTime();
-  if (isNaN(ts)) return toast('Data non valida', 'err');
-  loading(true);
-  try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornataDeadline`).set(ts);
-    toast('Deadline giornata salvata', 'ok');
-  } catch(e) {
-    toast('Errore: ' + e.message, 'err');
-  } finally {
-    loading(false);
+  const updates = {}; let n = 0;
+  for (const md of MATCHDAYS) {
+    const v = document.getElementById(`adm-gio-deadline-${md.n}`)?.value;
+    if (!v) { updates[`${md.n}/deadline`] = null; continue; }  // vuota → rimuove
+    const ts = new Date(v).getTime();
+    if (isNaN(ts)) return toast(`Data non valida (${md.label})`, 'err');
+    updates[`${md.n}/deadline`] = ts; n++;
   }
-}
-
-async function clearGiornataDeadline() {
-  if (!S.isAdmin) return;
-  if (!confirm('Rimuovere la deadline giornata? I pronostici resteranno modificabili fino al calcio d\'inizio di ogni partita.')) return;
   loading(true);
   try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornataDeadline`).remove();
-    toast('Deadline giornata rimossa', 'ok');
+    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornate`).update(updates);
+    toast(`✅ Deadline salvate (${n} giornate)`, 'ok');
   } catch(e) {
     toast('Errore: ' + e.message, 'err');
   } finally {
@@ -1328,35 +1336,32 @@ function renderClassifica() {
 
   const fixtures = Object.values(S.fixtures || {});
   const rows = Object.keys(S.parti).map(pid => {
-    let box = 0, giocate = 0;
+    let box = 0;
     for (const f of fixtures) {
       const p = f.preds?.[pid];
-      if (f.status === 'finished' && p) { box += computeFixturePoints(f, p); giocate++; }
+      if (f.status === 'finished' && p) box += computeFixturePoints(f, p);
     }
     const bomber = Number(S.bomberPoints?.[pid] || 0);
-    return { uid: pid, nome: S.parti[pid]?.nome || '?', box, bomber, giocate, total: box + bomber };
-  }).sort((a, b) => b.total - a.total || b.box - a.box);
+    return { uid: pid, nome: S.parti[pid]?.nome || '?', total: box + bomber };
+  }).sort((a, b) => b.total - a.total);
 
   const body = rows.length ? rows.map((r, i) => `
     <tr class="${r.uid === uid ? 'my-row' : ''}">
       <td><span class="rank-badge rank-${i+1}">${i+1}</span></td>
       <td class="nome-cell">${esc(r.nome)}${r.uid === uid ? '<span class="you-badge">Tu</span>' : ''}</td>
-      <td>${r.box}</td>
-      <td>${r.bomber}</td>
-      <td>${r.giocate}</td>
       <td class="pts-cell">${r.total}</td>
     </tr>`).join('')
-    : `<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:1.5rem">Nessun punto ancora</td></tr>`;
+    : `<tr><td colspan="3" style="text-align:center;color:var(--text3);padding:1.5rem">Nessun punto ancora</td></tr>`;
 
   el.innerHTML = `
     <div class="classifica-block">
       <div class="classifica-block-header">
         <span class="material-icons-round">emoji_events</span>
         <h3>Classifica</h3>
-        <span class="classifica-subtitle">Punti squadra (pronostici partita) + bomber stagionale</span>
+        <span class="classifica-subtitle">Totale punti (pronostici partita + bomber stagionale)</span>
       </div>
       <table class="rank-table">
-        <thead><tr><th>#</th><th>Nome</th><th>Squadra</th><th>Bomber</th><th>Partite</th><th>Tot.</th></tr></thead>
+        <thead><tr><th>#</th><th>Nome</th><th>Punti</th></tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>`;
@@ -1446,7 +1451,7 @@ function renderAdmin() {
         ${fxStatusBadge(f)}
       </div>
       <div class="fx-row-sub">
-        <span>${esc(f.competizione || '')} · 📅 ${fmtDateFull(f.kickoff)}</span>
+        <span>${f.giornata != null ? `<strong>G${f.giornata}</strong> · ` : ''}${esc(f.competizione || '')} · 📅 ${fmtDateFull(f.kickoff)}</span>
         <button class="btn-sm btn-danger-sm" onclick="removeFixture('${f.id}')" title="Rimuovi">✕</button>
       </div>
     </div>`).join('')}</div>` : '<p class="admin-hint">Nessuna partita ancora.</p>';
@@ -1461,17 +1466,21 @@ function renderAdmin() {
       </div>
       <div class="admin-section-body" id="adm-body-fx">
 
-        <!-- Deadline giornata: blocca i pronostici partita -->
+        <!-- Deadline delle 8 giornate: bloccano i pronostici partita -->
         <div class="fx-block">
-          <div class="fx-block-title">⏰ Deadline giornata <span class="fx-block-hint">— i pronostici partita si bloccano a questo orario (inizio della giornata di Champions)</span></div>
-          <div class="fx-inline">
-            <input type="datetime-local" id="adm-gio-deadline" style="color-scheme:dark" value="${toLocalDatetimeValue(S.legaInfo?.giornataDeadline)}">
-            <button class="btn-primary" onclick="saveGiornataDeadline()"><span class="material-icons-round">save</span> Salva</button>
-            ${S.legaInfo?.giornataDeadline ? `<button class="btn-danger" onclick="clearGiornataDeadline()"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">delete</span> Rimuovi</button>` : ''}
+          <div class="fx-block-title">⏰ Deadline giornate <span class="fx-block-hint">— i pronostici di ogni giornata si bloccano all'orario impostato (inizio giornata). Lascia vuoto per non bloccare.</span></div>
+          <div class="md-grid">
+            ${MATCHDAYS.map(md => {
+              const saved = S.legaInfo?.giornate?.[md.n]?.deadline;
+              const val = toLocalDatetimeValue(saved) || md.def;
+              return `<div class="md-row">
+                <span class="md-label">${md.label}<br><span class="md-date">${md.date}</span></span>
+                <input type="datetime-local" id="adm-gio-deadline-${md.n}" style="color-scheme:dark" value="${val}">
+                <span class="md-status">${saved ? '🔒 ' + fmtDateFull(saved) : '—'}</span>
+              </div>`;
+            }).join('')}
           </div>
-          <p class="${S.legaInfo?.giornataDeadline ? 'ok-text' : 'admin-hint'}" style="margin-top:.35rem">
-            ${S.legaInfo?.giornataDeadline ? `Deadline attuale: ${fmtDateFull(S.legaInfo.giornataDeadline)}` : 'Nessuna deadline: i pronostici restano modificabili fino al calcio d\'inizio di ogni partita.'}
-          </p>
+          <div class="admin-actions"><button class="btn-primary" onclick="saveGiornateDeadlines()"><span class="material-icons-round">save</span> Salva deadline giornate</button></div>
         </div>
 
         <!-- Aggiungi una partita a mano -->
@@ -1490,6 +1499,12 @@ function renderAdmin() {
             <label class="fx-field"><span>Ospite</span>
               <select id="adm-fx-away" class="scelta-select"><option value="">— Ospite —</option>${sqOptsAdm}</select>
             </label>
+            <label class="fx-field"><span>Giornata</span>
+              <select id="adm-fx-giornata" class="scelta-select">
+                <option value="">— Giornata —</option>
+                ${MATCHDAYS.map(md => `<option value="${md.n}">${md.label} (${md.date})</option>`).join('')}
+              </select>
+            </label>
             <label class="fx-field"><span>Calcio d'inizio</span>
               <input type="datetime-local" id="adm-fx-kick" style="color-scheme:dark">
             </label>
@@ -1502,7 +1517,7 @@ function renderAdmin() {
           <div class="fx-block-title">📥 Import da JSON <span class="fx-block-hint">— genero io i JSON settimanali da SofaScore</span></div>
           <div class="form-group">
             <label>Partite</label>
-            <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","kickoff":...,"competizione":"Champions League"}]'></textarea>
+            <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","giornata":1,"kickoff":...,"competizione":"Champions League"}]'></textarea>
             <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
           </div>
           <div class="form-group">
@@ -1677,14 +1692,17 @@ async function saveFixture() {
   const homeId = document.getElementById('adm-fx-home')?.value;
   const awayId = document.getElementById('adm-fx-away')?.value;
   const kick   = document.getElementById('adm-fx-kick')?.value;
+  const giorn  = document.getElementById('adm-fx-giornata')?.value;
   if (!homeId || !awayId) return toast('Scegli le due squadre', 'err');
   if (homeId === awayId)  return toast('Le squadre devono essere diverse', 'err');
   if (!kick)              return toast('Imposta data e ora', 'err');
+  if (!giorn)             return toast('Scegli la giornata', 'err');
   const home = S.database.squadre[homeId], away = S.database.squadre[awayId];
   const fx = {
     home: home.nome, away: away.nome,
     homeSofaId: home.sofaId || null, awaySofaId: away.sofaId || null,
     competizione: home.competizione || '',
+    giornata: Number(giorn),
     kickoff: new Date(kick).getTime(),
     status: 'scheduled'
   };
@@ -1710,6 +1728,7 @@ async function importFixtures() {
       home: f.home || '', away: f.away || '',
       homeSofaId: String(f.homeSofaId), awaySofaId: String(f.awaySofaId),
       competizione: f.competizione || '',
+      giornata: f.giornata != null ? Number(f.giornata) : null,
       kickoff: typeof f.kickoff === 'number' ? f.kickoff : new Date(f.kickoff).getTime(),
       status: 'scheduled'
     };

@@ -1253,6 +1253,18 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .btn-danger-sm { border: 1px solid var(--border2); background: transparent; color: var(--text3); border-radius: 6px; padding: .1rem .45rem; cursor: pointer; font-size: .85rem; }
 .btn-danger-sm:hover { border-color: var(--danger); color: var(--danger); }
 
+/* Deadline delle 8 giornate */
+.md-grid { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .6rem; }
+.md-row { display: grid; grid-template-columns: 8.5rem 1fr auto; align-items: center; gap: .6rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; padding: .4rem .6rem; }
+.md-label { font-size: .82rem; font-weight: 600; line-height: 1.15; }
+.md-date { font-size: .7rem; color: var(--text3); font-weight: 400; }
+.md-row input[type="datetime-local"] { padding: .4rem; background: var(--bg2); border: 1px solid var(--border2); border-radius: 6px; color: var(--text); font-size: .82rem; }
+.md-status { font-size: .72rem; color: var(--ok); white-space: nowrap; }
+@media (max-width: 560px) {
+  .md-row { grid-template-columns: 1fr; gap: .3rem; }
+  .md-status { text-align: left; }
+}
+
 /* ═══════════════════════════════════════════════
    SCELTA STAGIONALE BANNER
 ═══════════════════════════════════════════════ */

@@ -7,6 +7,10 @@ desktop.ini
 .vscode/
 .idea/
 
+# Dipendenze
+node_modules/
+package-lock.json
+
 # Log
 *.log
 npm-debug.log*

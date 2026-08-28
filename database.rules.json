@@ -64,7 +64,7 @@
               ".write": "auth != null && root.child('pronostici/leghe/' + $legaId + '/info/adminUid').val() === auth.uid",
               "preds": {
                 "$puid": {
-                  ".write": "auth != null && $puid === auth.uid && now < (root.child('pronostici/leghe/' + $legaId + '/info/giornataDeadline').exists() ? root.child('pronostici/leghe/' + $legaId + '/info/giornataDeadline').val() : root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/kickoff').val())"
+                  ".write": "auth != null && $puid === auth.uid && now < ((root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/giornata').exists() && root.child('pronostici/leghe/' + $legaId + '/info/giornate/' + root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/giornata').val() + '/deadline').exists()) ? root.child('pronostici/leghe/' + $legaId + '/info/giornate/' + root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/giornata').val() + '/deadline').val() : (root.child('pronostici/leghe/' + $legaId + '/info/giornataDeadline').exists() ? root.child('pronostici/leghe/' + $legaId + '/info/giornataDeadline').val() : root.child('pronostici/leghe/' + $legaId + '/fixtures/' + $fxId + '/kickoff').val()))"
                 }
               }
             }
