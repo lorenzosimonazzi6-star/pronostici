@@ -708,10 +708,13 @@ function computeFixturePoints(f, p) {
 
 // Deadline della singola giornata (n = 1..8), impostata dall'admin.
 function giornataDeadlineTs(n) { return S.legaInfo?.giornate?.[n]?.deadline || null; }
-// Deadline entro cui pronosticare una partita: la deadline della sua giornata se
-// impostata, altrimenti la vecchia deadline unica (fallback), altrimenti il calcio d'inizio.
+// Deadline entro cui pronosticare una partita:
+//  1) la deadline "di settimana" cotta nella partita (prima partita della settimana), se presente;
+//  2) altrimenti la deadline della sua giornata impostata dall'admin;
+//  3) altrimenti la vecchia deadline unica; 4) altrimenti il calcio d'inizio.
 function boxDeadline(f) {
-  return (f?.giornata != null ? giornataDeadlineTs(f.giornata) : null)
+  return f?.deadline
+    || (f?.giornata != null ? giornataDeadlineTs(f.giornata) : null)
     || S.legaInfo?.giornataDeadline || f?.kickoff || 0;
 }
 function boxEditable(f) { return !!f && f.status !== 'finished' && Date.now() < boxDeadline(f); }
@@ -1844,6 +1847,7 @@ async function importFixtures() {
       competizione: f.competizione || '',
       giornata: f.giornata != null ? Number(f.giornata) : null,
       kickoff: typeof f.kickoff === 'number' ? f.kickoff : new Date(f.kickoff).getTime(),
+      deadline: f.deadline != null ? Number(f.deadline) : null,   // prima partita della settimana
       status: 'scheduled'
     };
     n++;
