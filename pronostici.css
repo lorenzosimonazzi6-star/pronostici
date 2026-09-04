@@ -1253,6 +1253,17 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .btn-danger-sm { border: 1px solid var(--border2); background: transparent; color: var(--text3); border-radius: 6px; padding: .1rem .45rem; cursor: pointer; font-size: .85rem; }
 .btn-danger-sm:hover { border-color: var(--danger); color: var(--danger); }
 
+/* Le mie leghe (Profilo) */
+.mie-leghe-list { display: flex; flex-direction: column; gap: .4rem; margin-top: .5rem; }
+.mie-lega-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .7rem; }
+.mie-lega-row.current { border-color: var(--accent3); }
+.mie-lega-nome { font-weight: 600; font-size: .9rem; }
+
+/* Pulsante WhatsApp */
+.btn-whatsapp { display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .9rem; border-radius: 8px; border: none; background: #25D366; color: #04310f; font-weight: 700; font-size: .85rem; cursor: pointer; }
+.btn-whatsapp:hover { filter: brightness(1.05); }
+.btn-whatsapp .material-icons-round { font-size: 1.1rem; }
+
 /* Deadline delle 8 giornate */
 .md-grid { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .6rem; }
 .md-row { display: grid; grid-template-columns: 8.5rem 1fr auto; align-items: center; gap: .6rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; padding: .4rem .6rem; }

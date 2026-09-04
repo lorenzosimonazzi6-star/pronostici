@@ -26,7 +26,7 @@ const SPECIAL = ['GG','NG','PARI','DISPARI','U15','O15','U25','O25','U35','O35']
 const PTS_BOX_ESATTO   = 8;  // risultato esatto
 const PTS_BOX_TRICOMBO = 5;  // tricombo: 1X2 + GG/NG + Over/Under 2.5 (tutto giusto)
 const PTS_BOX_SCORER   = 3;  // marcatore libero della partita
-const PTS_BOX_SECCO    = 1;  // pronostico secco 1X2
+const PTS_BOX_SECCO    = 2;  // pronostico secco 1X2
 const PTS_BOMBER       = 3;  // gol del bomber stagionale (per match, cap +3)
 
 // Etichette speciali
@@ -71,6 +71,7 @@ let S = {
   database        : { squadre: {}, giocatori: {} },
   scelteStagionali: {},
   miaScelta       : null,
+  myLeghe         : [],    // leghe a cui l'utente partecipa: [{id, nome}]
   fixtures        : {},    // partite europee: { $id: {homeSofaId,awaySofaId,home,away,kickoff,competizione,status,homeGoals,awayGoals,scorers} }
   bomberPoints    : {},    // punti bomber per utente: { $uid: n } (importati)
   pointsAdjust    : {}     // rettifiche punti manuali dell'admin: { $uid: n } (anche negativi)
@@ -220,6 +221,21 @@ function rientraLega(legaId) {
   S.user.legaId = legaId;
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ uid, legaId }));
   loadLega(legaId);
+}
+
+// Carica l'elenco delle leghe dell'utente (per lo switch rapido dal Profilo)
+async function loadMyLeghe() {
+  try {
+    const [legheSnap, nomiSnap] = await Promise.all([
+      db.ref(`pronostici/users/${uid}/leghe`).once('value'),
+      db.ref('pronostici/legheNomi').once('value')
+    ]);
+    const ids = legheSnap.exists() ? Object.keys(legheSnap.val()) : [];
+    const nomi = nomiSnap.val() || {};
+    S.myLeghe = ids.map(id => ({ id, nome: nomi[id] || id }))
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+    if (S.tab === 'profilo') renderProfilo();
+  } catch(e) { /* silenzioso */ }
 }
 
 function showApp() {
@@ -581,6 +597,7 @@ function loadLega(legaId) {
   _legaListeners.forEach(r => r.off());
   _legaListeners = [];
   showApp();
+  loadMyLeghe();
 
   const _on = (path, cb) => {
     const ref = db.ref(path);
@@ -806,7 +823,7 @@ function buildBoxPrediction(f) {
   return `<div class="combo-card">${head}
 
     <div class="combo-group box-sec">
-      <label>1️⃣ Pronostico secco <span class="pts-tag">+1</span></label>
+      <label>1️⃣ Pronostico secco <span class="pts-tag">+2</span></label>
       <div class="pred-buttons">${['1','X','2'].map(s =>
         `<button class="${btn(draftBox.secco === s)} S" onclick="boxSetSecco('${s}')">${s}</button>`).join('')}</div>
     </div>
@@ -998,6 +1015,23 @@ function renderProfilo() {
         <p class="profilo-email">${esc(S.user.email || '')}</p>
       </div>
     </div>`;
+
+  // Le mie leghe — switch rapido
+  if (S.myLeghe.length) {
+    html += `<div class="scelta-banner">
+      <h3>🏆 Le tue leghe</h3>
+      <div class="mie-leghe-list">
+        ${S.myLeghe.map(l => {
+          const cur = l.id === S.user.legaId;
+          return `<div class="mie-lega-row ${cur ? 'current' : ''}">
+            <span class="mie-lega-nome">${esc(l.nome)}${cur ? ' <span class="you-badge">Attuale</span>' : ''}</span>
+            ${cur ? '' : `<button class="btn-sm" onclick="rientraLega('${esc(l.id)}')">Entra</button>`}
+          </div>`;
+        }).join('')}
+      </div>
+      <button class="btn-sm" style="margin-top:.6rem" onclick="exitLega()"><span class="material-icons-round" style="font-size:1rem;vertical-align:middle">add</span> Crea o unisciti a un'altra lega</button>
+    </div>`;
+  }
 
   // Superadmin del sito (l'accesso si attiva con la scorciatoia nascosta Ctrl+Shift+S)
   if (S.isSuperadmin) {
@@ -1643,6 +1677,9 @@ function renderAdmin() {
           ID Lega: <code class="lega-id-code" onclick="copyLegaId()" title="Clicca per copiare">${S.user.legaId}</code>
           <span style="font-size:.75rem;color:var(--text3);margin-left:.3rem">(clicca per copiare)</span>
         </p>
+        <div class="admin-actions">
+          <button class="btn-whatsapp" onclick="admShareWhatsApp()"><span class="material-icons-round">share</span> Invita su WhatsApp${S.legaInfo?.isPrivate ? ' (con password)' : ''}</button>
+        </div>
       </div>
     </div>
 
@@ -1998,6 +2035,25 @@ async function copyLegaId() {
   } catch {
     toast('Copia manuale: ' + S.user.legaId, 'info', 6000);
   }
+}
+
+// Condivide l'invito alla lega via WhatsApp (la password, se privata, la inserisce l'admin
+// al momento: non è memorizzata in chiaro nel database).
+function admShareWhatsApp() {
+  if (!S.isAdmin) return;
+  const nome = S.legaInfo?.nome || 'la mia lega';
+  const url  = location.origin;
+  let pwdLine = '';
+  if (S.legaInfo?.isPrivate) {
+    const pwd = prompt('La lega è privata. Inserisci la password da includere nel messaggio (lascia vuoto per non includerla):', '');
+    if (pwd) pwdLine = `\n🔑 Password: ${pwd}`;
+  }
+  const msg = `⚽ Unisciti alla mia lega di pronostici "${nome}"!\n\n`
+    + `1) Vai su ${url}\n`
+    + `2) Registrati o accedi\n`
+    + `3) Cerca la lega "${nome}" e unisciti${pwdLine}\n\n`
+    + `(ID lega: ${S.user.legaId})`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
 }
 
 /* ═══════════════════════════════════════════════════════
