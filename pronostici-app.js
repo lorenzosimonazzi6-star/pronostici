@@ -81,6 +81,10 @@ let draftBox = { fixtureId: null, secco: null, triEsito: null, triGgng: null, tr
 
 // Selezione corrente nel pannello admin "Gestione partecipanti"
 let admSel = { user: null, fx: null };
+// Selezione corrente per l'inserimento manuale dei risultati
+let admRes = { comp: '', giornata: '', fx: null };
+// Stato aperto/chiuso delle sezioni admin (persistito tra i re-render)
+let admOpen = { db: true, fx: true, gdb: true };
 
 let _booting       = false;   // guard contro double-boot
 let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLega
@@ -1295,19 +1299,6 @@ async function saveGiornateDeadlines() {
   }
 }
 
-// Filtro competizione nel form "Aggiungi partita": ripopola i due select squadra
-function onFxCompChange() {
-  const comp = document.getElementById('adm-fx-comp')?.value || '';
-  const opts = Object.entries(S.database.squadre)
-    .filter(([, s]) => !comp || s.competizione === comp)
-    .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
-    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
-  const h = document.getElementById('adm-fx-home');
-  const a = document.getElementById('adm-fx-away');
-  if (h) h.innerHTML = `<option value="">— Casa —</option>${opts}`;
-  if (a) a.innerHTML = `<option value="">— Ospite —</option>${opts}`;
-}
-
 /* ═══════════════════════════════════════════════════════
    MOTORE SCORING
 ═══════════════════════════════════════════════════════ */
@@ -1349,12 +1340,15 @@ function renderClassifica() {
 
   const fixtures = Object.values(S.fixtures || {});
   const rows = Object.keys(S.parti).map(pid => {
-    let box = 0;
+    const bomberId = S.scelteStagionali?.[pid]?.giocatoreId;
+    let box = 0, bomber = 0;
     for (const f of fixtures) {
+      if (f.status !== 'finished') continue;
       const p = f.preds?.[pid];
-      if (f.status === 'finished' && p) box += computeFixturePoints(f, p);
+      if (p) box += computeFixturePoints(f, p);
+      // Punti bomber: +3 per ogni partita in cui il bomber ha segnato (cap per match)
+      if (bomberId && (f.scorers || []).includes(bomberId)) bomber += PTS_BOMBER;
     }
-    const bomber = Number(S.bomberPoints?.[pid] || 0);
     const adjust = Number(S.pointsAdjust?.[pid] || 0);
     return { uid: pid, nome: S.parti[pid]?.nome || '?', total: box + bomber + adjust };
   }).sort((a, b) => b.total - a.total);
@@ -1385,12 +1379,11 @@ function renderClassifica() {
    RENDER ADMIN — con accordion
 ═══════════════════════════════════════════════════════ */
 function toggleAdminSection(id) {
-  const body   = document.getElementById('adm-body-' + id);
-  const icon   = document.getElementById('adm-icon-' + id);
-  if (!body) return;
-  const isOpen = !body.classList.contains('closed');
-  body.classList.toggle('closed', isOpen);
-  if (icon) icon.classList.toggle('open', !isOpen);
+  admOpen[id] = !admOpen[id];                 // persiste lo stato tra i re-render
+  const body = document.getElementById('adm-body-' + id);
+  const icon = document.getElementById('adm-icon-' + id);
+  if (body) body.classList.toggle('closed', !admOpen[id]);
+  if (icon) icon.classList.toggle('open', !!admOpen[id]);
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -1434,15 +1427,18 @@ function renderAdmin() {
   const nSquadre   = Object.keys(S.database.squadre).length;
   const nGiocatori = Object.keys(S.database.giocatori).length;
 
+  // Stato accordion persistito (open/closed) tra i re-render
+  const bodyCls = id => admOpen[id] ? '' : 'closed';
+  const iconCls = id => admOpen[id] ? 'open' : '';
+
   // Nel tab Admin di lega il database è in sola lettura: l'upload è nel tab Superadmin.
   const dbSection = `
-    <!-- Database giocatori (stato, sola lettura) -->
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('db')">
         <h3>🗃️ Database Giocatori</h3>
-        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-db">expand_more</span>
+        <span class="admin-toggle-icon ${iconCls('db')} material-icons-round" id="adm-icon-db">expand_more</span>
       </div>
-      <div class="admin-section-body" id="adm-body-db">
+      <div class="admin-section-body ${bodyCls('db')}" id="adm-body-db">
         ${nSquadre > 0
           ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori disponibili</p>`
           : `<p class="admin-hint">Il database globale non è ancora stato caricato dal superadmin.</p>`}
@@ -1450,25 +1446,13 @@ function renderAdmin() {
       </div>
     </div>`;
 
-  const compsAdm = [...new Set(Object.values(S.database.squadre).map(s => s.competizione).filter(Boolean))].sort();
-  const sqOptsAdm = Object.entries(S.database.squadre)
-    .sort((a, b) => a[1].nome.localeCompare(b[1].nome))
-    .map(([id, s]) => `<option value="${esc(id)}">${esc(s.nome)}</option>`).join('');
   const fxAll = Object.entries(S.fixtures || {}).map(([id, f]) => ({ id, ...f })).sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
-  const fxStatusBadge = f => f.status === 'finished'
-    ? `<span class="fx-badge done">Finita ${f.homeGoals}-${f.awayGoals}</span>`
-    : `<span class="fx-badge sched">In programma</span>`;
-  const fxListHtml = fxAll.length ? `<div class="fx-list">${fxAll.map(f => `
-    <div class="fx-row">
-      <div class="fx-row-main">
-        <span class="fx-teams">${esc(f.home)} <span class="fx-vs">vs</span> ${esc(f.away)}</span>
-        ${fxStatusBadge(f)}
-      </div>
-      <div class="fx-row-sub">
-        <span>${f.giornata != null ? `<strong>G${f.giornata}</strong> · ` : ''}${esc(f.competizione || '')} · 📅 ${fmtDateFull(f.kickoff)}</span>
-        <button class="btn-sm btn-danger-sm" onclick="removeFixture('${f.id}')" title="Rimuovi">✕</button>
-      </div>
-    </div>`).join('')}</div>` : '<p class="admin-hint">Nessuna partita ancora.</p>';
+  // ── Inserimento risultati (manuale): filtro competizione + giornata → partita ──
+  const fxComps = [...new Set(fxAll.map(f => f.competizione).filter(Boolean))].sort();
+  const resGiornate = [...new Set(fxAll.filter(f => !admRes.comp || f.competizione === admRes.comp).map(f => f.giornata).filter(g => g != null))].sort((a, b) => a - b);
+  const resMatches = fxAll.filter(f => (!admRes.comp || f.competizione === admRes.comp) && (admRes.giornata === '' || admRes.giornata == null || String(f.giornata) === String(admRes.giornata)));
+  const resFx = admRes.fx ? { id: admRes.fx, ...S.fixtures[admRes.fx] } : null;
+  const resPlayers = resFx ? [...playersOfSofaTeam(resFx.homeSofaId), ...playersOfSofaTeam(resFx.awaySofaId)] : [];
 
   // ── Precompute: pannello "Gestione partecipanti" (override) e "Reset lega" ──
   const numStyle = 'width:5rem;padding:.4rem;background:var(--bg2);border:1px solid var(--border2);border-radius:6px;color:var(--text)';
@@ -1502,9 +1486,9 @@ function renderAdmin() {
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('gest')">
         <h3>🛠️ Gestione partecipanti</h3>
-        <span class="admin-toggle-icon material-icons-round" id="adm-icon-gest">expand_more</span>
+        <span class="admin-toggle-icon ${iconCls('gest')} material-icons-round" id="adm-icon-gest">expand_more</span>
       </div>
-      <div class="admin-section-body closed" id="adm-body-gest">
+      <div class="admin-section-body ${bodyCls('gest')}" id="adm-body-gest">
         <div class="form-group"><label>Partecipante</label>
           <select class="scelta-select" onchange="admSelectUser(this.value)"><option value="">— Scegli partecipante —</option>${partiOpts}</select>
         </div>
@@ -1556,9 +1540,9 @@ function renderAdmin() {
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('reset')">
         <h3>⚠️ Reset lega</h3>
-        <span class="admin-toggle-icon material-icons-round" id="adm-icon-reset">expand_more</span>
+        <span class="admin-toggle-icon ${iconCls('reset')} material-icons-round" id="adm-icon-reset">expand_more</span>
       </div>
-      <div class="admin-section-body closed" id="adm-body-reset">
+      <div class="admin-section-body ${bodyCls('reset')}" id="adm-body-reset">
         <p class="admin-hint">Azioni distruttive con conferma. Il calendario partite e le deadline restano.</p>
         <div class="admin-actions" style="flex-wrap:wrap;gap:.5rem">
           <button class="btn-danger" onclick="admResetScelte()"><span class="material-icons-round">group_off</span> Reset scelte</button>
@@ -1575,10 +1559,10 @@ function renderAdmin() {
     <!-- Partite europee (fixtures) -->
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('fx')">
-        <h3>🗓️ Partite (fixtures)</h3>
-        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-fx">expand_more</span>
+        <h3>🗓️ Partite</h3>
+        <span class="admin-toggle-icon ${iconCls('fx')} material-icons-round" id="adm-icon-fx">expand_more</span>
       </div>
-      <div class="admin-section-body" id="adm-body-fx">
+      <div class="admin-section-body ${bodyCls('fx')}" id="adm-body-fx">
 
         <!-- Deadline delle 8 giornate: bloccano i pronostici partita -->
         <div class="fx-block">
@@ -1597,59 +1581,52 @@ function renderAdmin() {
           <div class="admin-actions"><button class="btn-primary" onclick="saveGiornateDeadlines()"><span class="material-icons-round">save</span> Salva deadline giornate</button></div>
         </div>
 
-        <!-- Aggiungi una partita a mano -->
+        <!-- Import partite via JSON -->
         <div class="fx-block">
-          <div class="fx-block-title">➕ Aggiungi partita</div>
+          <div class="fx-block-title">📥 Importa partite (JSON) <span class="fx-block-hint">— genero io il calendario</span></div>
+          <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","giornata":1,"kickoff":...,"deadline":...,"competizione":"Champions League"}]'></textarea>
+          <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
+        </div>
+
+        <!-- Inserimento risultati (manuale) -->
+        <div class="fx-block">
+          <div class="fx-block-title">🏁 Inserisci risultato <span class="fx-block-hint">— competizione → giornata → partita</span></div>
           <div class="fx-form-grid">
             <label class="fx-field"><span>Competizione</span>
-              <select id="adm-fx-comp" class="scelta-select" onchange="onFxCompChange()">
-                <option value="">Tutte</option>
-                ${compsAdm.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-              </select>
-            </label>
-            <label class="fx-field"><span>Casa</span>
-              <select id="adm-fx-home" class="scelta-select"><option value="">— Casa —</option>${sqOptsAdm}</select>
-            </label>
-            <label class="fx-field"><span>Ospite</span>
-              <select id="adm-fx-away" class="scelta-select"><option value="">— Ospite —</option>${sqOptsAdm}</select>
-            </label>
+              <select class="scelta-select" onchange="admResSet('comp', this.value)">
+                <option value="">— Competizione —</option>
+                ${fxComps.map(c => `<option value="${esc(c)}" ${admRes.comp === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select></label>
             <label class="fx-field"><span>Giornata</span>
-              <select id="adm-fx-giornata" class="scelta-select">
+              <select class="scelta-select" onchange="admResSet('giornata', this.value)">
                 <option value="">— Giornata —</option>
-                ${MATCHDAYS.map(md => `<option value="${md.n}">${md.label} (${md.date})</option>`).join('')}
+                ${resGiornate.map(g => `<option value="${g}" ${String(admRes.giornata) === String(g) ? 'selected' : ''}>Giornata ${g}</option>`).join('')}
+              </select></label>
+          </div>
+          <div class="form-group" style="margin-top:.4rem"><label>Partita</label>
+            <select class="scelta-select" onchange="admResSet('fx', this.value)">
+              <option value="">— Partita —</option>
+              ${resMatches.map(f => `<option value="${esc(f.id)}" ${admRes.fx === f.id ? 'selected' : ''}>${esc(f.home)} vs ${esc(f.away)}${f.status === 'finished' ? ` (${f.homeGoals}-${f.awayGoals})` : ''}</option>`).join('')}
+            </select>
+          </div>
+          ${resFx ? `
+            <div class="fx-inline" style="margin-top:.5rem">
+              <span>Risultato:</span>
+              <input type="number" id="adm-res-h" min="0" value="${resFx.homeGoals ?? ''}" style="${numStyle}">
+              <span style="color:var(--text3)">-</span>
+              <input type="number" id="adm-res-a" min="0" value="${resFx.awayGoals ?? ''}" style="${numStyle}">
+              <span style="font-size:.8rem;color:var(--text3)">${esc(resFx.home)} - ${esc(resFx.away)}</span>
+            </div>
+            <div class="form-group" style="margin-top:.5rem">
+              <label>⚽ Marcatori — chi ha segnato</label>
+              ${resPlayers.length ? `<select id="adm-res-scorers" class="scelta-select" multiple size="8" style="height:auto">
+                ${resPlayers.map(([id, g]) => `<option value="${esc(id)}" ${(resFx.scorers || []).includes(id) ? 'selected' : ''}>${esc(g.nome)} — ${esc(g.squadraNome || '')}</option>`).join('')}
               </select>
-            </label>
-            <label class="fx-field"><span>Calcio d'inizio</span>
-              <input type="datetime-local" id="adm-fx-kick" style="color-scheme:dark">
-            </label>
-          </div>
-          <div class="admin-actions"><button class="btn-secondary" onclick="saveFixture()"><span class="material-icons-round">add</span> Aggiungi partita</button></div>
-        </div>
-
-        <!-- Import massivo via JSON -->
-        <div class="fx-block">
-          <div class="fx-block-title">📥 Import da JSON <span class="fx-block-hint">— genero io i JSON settimanali da SofaScore</span></div>
-          <div class="form-group">
-            <label>Partite</label>
-            <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","giornata":1,"kickoff":...,"competizione":"Champions League"}]'></textarea>
-            <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
-          </div>
-          <div class="form-group">
-            <label>Risultati</label>
-            <textarea id="adm-fxres-json" class="inp-team fx-json" placeholder='[{"homeSofaId":"...","awaySofaId":"...","homeGoals":2,"awayGoals":1,"scorers":["idGiocatore1","idGiocatore2"]}]'></textarea>
-            <div class="admin-actions"><button class="btn-secondary" onclick="importFixtureResults()"><span class="material-icons-round">flag</span> Importa risultati</button></div>
-          </div>
-          <div class="form-group">
-            <label>Punti bomber (cumulativi)</label>
-            <textarea id="adm-bomber-json" class="inp-team fx-json" placeholder='[{"giocatoreId":"256219","points":9}]'></textarea>
-            <div class="admin-actions"><button class="btn-secondary" onclick="importBomberPoints()"><span class="material-icons-round">sports_soccer</span> Importa punti bomber</button></div>
-          </div>
-        </div>
-
-        <!-- Elenco partite caricate -->
-        <div class="fx-block">
-          <div class="fx-block-title">📋 Partite caricate (${fxAll.length})</div>
-          ${fxListHtml}
+              <p class="admin-hint">Ctrl/Cmd + clic per selezionare più giocatori. Doppietta/tripletta: seleziona il giocatore una sola volta. I punti bomber si calcolano da qui.</p>`
+                : '<p class="admin-hint">Rose non disponibili per questa partita (DB competizione non caricato).</p>'}
+            </div>
+            <div class="admin-actions"><button class="btn-primary" onclick="admSaveResult()"><span class="material-icons-round">save</span> Salva risultato e marcatori</button></div>
+          ` : '<p class="admin-hint">Seleziona una partita per inserire risultato e marcatori.</p>'}
         </div>
       </div>
     </div>
@@ -1658,9 +1635,9 @@ function renderAdmin() {
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('parti')">
         <h3>👥 Partecipanti (${nParti})</h3>
-        <span class="admin-toggle-icon material-icons-round" id="adm-icon-parti">expand_more</span>
+        <span class="admin-toggle-icon ${iconCls('parti')} material-icons-round" id="adm-icon-parti">expand_more</span>
       </div>
-      <div class="admin-section-body closed" id="adm-body-parti">
+      <div class="admin-section-body ${bodyCls('parti')}" id="adm-body-parti">
         <p class="admin-info">${Object.values(S.parti).map(p=>esc(p.nome)).join(', ') || '—'}</p>
         <p class="admin-hint">
           ID Lega: <code class="lega-id-code" onclick="copyLegaId()" title="Clicca per copiare">${S.user.legaId}</code>
@@ -1673,9 +1650,9 @@ function renderAdmin() {
     <div class="admin-section">
       <div class="admin-section-header" onclick="toggleAdminSection('scelta')">
         <h3>🏟️ Deadline scelte stagionali</h3>
-        <span class="admin-toggle-icon material-icons-round" id="adm-icon-scelta">expand_more</span>
+        <span class="admin-toggle-icon ${iconCls('scelta')} material-icons-round" id="adm-icon-scelta">expand_more</span>
       </div>
-      <div class="admin-section-body closed" id="adm-body-scelta">
+      <div class="admin-section-body ${bodyCls('scelta')}" id="adm-body-scelta">
         <p class="admin-hint">Entro questa data i partecipanti possono impostare o cambiare la scelta stagionale (squadra + giocatore). Dopo la scadenza si blocca. Se vuota, la scelta resta sempre aperta.</p>
         <div class="form-group">
           <label>Deadline</label>
@@ -1804,32 +1781,6 @@ async function uploadDatabase() {
 }
 
 // ── Admin: gestione partite europee (fixtures) ──
-async function saveFixture() {
-  if (!S.isAdmin) return;
-  const homeId = document.getElementById('adm-fx-home')?.value;
-  const awayId = document.getElementById('adm-fx-away')?.value;
-  const kick   = document.getElementById('adm-fx-kick')?.value;
-  const giorn  = document.getElementById('adm-fx-giornata')?.value;
-  if (!homeId || !awayId) return toast('Scegli le due squadre', 'err');
-  if (homeId === awayId)  return toast('Le squadre devono essere diverse', 'err');
-  if (!kick)              return toast('Imposta data e ora', 'err');
-  if (!giorn)             return toast('Scegli la giornata', 'err');
-  const home = S.database.squadre[homeId], away = S.database.squadre[awayId];
-  const fx = {
-    home: home.nome, away: away.nome,
-    homeSofaId: home.sofaId || null, awaySofaId: away.sofaId || null,
-    competizione: home.competizione || '',
-    giornata: Number(giorn),
-    kickoff: new Date(kick).getTime(),
-    status: 'scheduled'
-  };
-  loading(true);
-  try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).push(fx);
-    toast('Partita aggiunta', 'ok');
-  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
-}
-
 async function importFixtures() {
   if (!S.isAdmin) return;
   const ta = document.getElementById('adm-fx-json');
@@ -1866,52 +1817,30 @@ async function removeFixture(id) {
   catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
-// Import risultati delle partite: abbina per ID squadra ed imposta risultato+marcatori+finished
-async function importFixtureResults() {
-  if (!S.isAdmin) return;
-  const ta = document.getElementById('adm-fxres-json');
-  let data;
-  try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
-  if (!Array.isArray(data)) return toast('Il JSON deve essere un array', 'err');
-  const updates = {}; let n = 0;
-  for (const [id, f] of Object.entries(S.fixtures || {})) {
-    const e = data.find(x =>
-      (x.eventId && String(x.eventId) === String(id)) ||
-      (String(x.homeSofaId) === String(f.homeSofaId) && String(x.awaySofaId) === String(f.awaySofaId)));
-    if (!e) continue;
-    const h = Number(e.homeGoals), a = Number(e.awayGoals);
-    if (isNaN(h) || isNaN(a)) continue;
-    updates[`${id}/homeGoals`] = h;
-    updates[`${id}/awayGoals`] = a;
-    updates[`${id}/scorers`]   = (e.scorers || []).map(String).filter(k => S.database.giocatori[k]);
-    updates[`${id}/status`]    = 'finished';
-    n++;
-  }
-  if (!n) return toast('Nessuna partita abbinata — verifica gli ID squadra', 'err', 5000);
-  loading(true);
-  try { await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates); toast(`✅ ${n} risultati importati`, 'ok'); }
-  catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+// Inserimento manuale risultati: selezione competizione → giornata → partita
+function admResSet(field, val) {
+  if (field === 'comp')          { admRes.comp = val; admRes.giornata = ''; admRes.fx = null; }
+  else if (field === 'giornata') { admRes.giornata = val; admRes.fx = null; }
+  else if (field === 'fx')       { admRes.fx = val || null; }
+  renderAdmin();
 }
 
-// Import punti bomber: JSON [{giocatoreId, points}] cumulativi → assegnati a chi ha scelto quel bomber
-async function importBomberPoints() {
-  if (!S.isAdmin) return;
-  const ta = document.getElementById('adm-bomber-json');
-  let data;
-  try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
-  if (!Array.isArray(data)) return toast('Il JSON deve essere un array', 'err');
-  const byPlayer = {};
-  data.forEach(x => { if (x.giocatoreId != null) byPlayer[String(x.giocatoreId)] = Number(x.points) || 0; });
-  const updates = {}; let n = 0;
-  for (const [pid, sc] of Object.entries(S.scelteStagionali || {})) {
-    if (sc?.giocatoreId != null && byPlayer[String(sc.giocatoreId)] != null) {
-      updates[pid] = byPlayer[String(sc.giocatoreId)]; n++;
-    }
-  }
-  if (!n) return toast('Nessun bomber abbinato', 'err');
+// Salva risultato + marcatori di una partita (imposta status='finished').
+// I punti bomber si derivano dai marcatori in classifica.
+async function admSaveResult() {
+  if (!S.isAdmin || !admRes.fx) return toast('Seleziona una partita', 'err');
+  const h = document.getElementById('adm-res-h')?.value;
+  const a = document.getElementById('adm-res-a')?.value;
+  if (h === '' || a === '' || isNaN(Number(h)) || isNaN(Number(a))) return toast('Inserisci il risultato', 'err');
+  const sel = document.getElementById('adm-res-scorers');
+  const scorers = sel ? [...sel.selectedOptions].map(o => o.value).filter(id => S.database.giocatori[id]) : [];
   loading(true);
-  try { await db.ref(`pronostici/leghe/${S.user.legaId}/bomberPoints`).update(updates); toast(`✅ punti bomber aggiornati (${n})`, 'ok'); }
-  catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+  try {
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${admRes.fx}`).update({
+      homeGoals: Number(h), awayGoals: Number(a), scorers, status: 'finished'
+    });
+    toast('Risultato salvato', 'ok');
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
 /* ═══════════════════════════════════════════════════════
