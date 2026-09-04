@@ -891,7 +891,10 @@ async function saveBox(fixtureId) {
   const hasSecco = !!draftBox.secco;
   const hasTri   = !!(draftBox.triEsito && draftBox.triGgng && draftBox.triOu);
   const triPartial = !hasTri && (draftBox.triEsito || draftBox.triGgng || draftBox.triOu);
-  const hasEsatto = draftBox.esattoH !== '' && draftBox.esattoH != null && draftBox.esattoA !== '' && draftBox.esattoA != null;
+  // Risultato esatto: basta compilare UN campo; l'altro lasciato vuoto vale 0.
+  const filled = v => v !== '' && v != null;
+  const hasEsatto = filled(draftBox.esattoH) || filled(draftBox.esattoA);
+  const numOr0 = v => { const n = Number(v); return (v === '' || v == null || isNaN(n)) ? 0 : n; };
   const hasMarc  = !!draftBox.marcatore;
   if (!hasSecco && !hasTri && !hasEsatto && !hasMarc)
     return toast('Compila almeno una sezione', 'err');
@@ -904,8 +907,8 @@ async function saveBox(fixtureId) {
       triEsito  : draftBox.triEsito || null,
       triGgng   : draftBox.triGgng || null,
       triOu     : draftBox.triOu || null,
-      esattoH   : hasEsatto ? Number(draftBox.esattoH) : null,
-      esattoA   : hasEsatto ? Number(draftBox.esattoA) : null,
+      esattoH   : hasEsatto ? numOr0(draftBox.esattoH) : null,
+      esattoA   : hasEsatto ? numOr0(draftBox.esattoA) : null,
       marcatore : draftBox.marcatore || null,
       updatedAt : Date.now()
     };
@@ -1868,13 +1871,15 @@ async function admSaveResult() {
   if (!S.isAdmin || !admRes.fx) return toast('Seleziona una partita', 'err');
   const h = document.getElementById('adm-res-h')?.value;
   const a = document.getElementById('adm-res-a')?.value;
-  if (h === '' || a === '' || isNaN(Number(h)) || isNaN(Number(a))) return toast('Inserisci il risultato', 'err');
+  // Basta compilare un campo: l'altro vuoto vale 0.
+  if ((h === '' || h == null) && (a === '' || a == null)) return toast('Inserisci il risultato', 'err');
+  const numOr0 = v => { const n = Number(v); return (v === '' || v == null || isNaN(n)) ? 0 : n; };
   const sel = document.getElementById('adm-res-scorers');
   const scorers = sel ? [...sel.selectedOptions].map(o => o.value).filter(id => S.database.giocatori[id]) : [];
   loading(true);
   try {
     await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${admRes.fx}`).update({
-      homeGoals: Number(h), awayGoals: Number(a), scorers, status: 'finished'
+      homeGoals: numOr0(h), awayGoals: numOr0(a), scorers, status: 'finished'
     });
     toast('Risultato salvato', 'ok');
   } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
@@ -1939,14 +1944,15 @@ async function admSavePred() {
   if (!S.isAdmin || !admSel.user || !admSel.fx) return toast('Seleziona partecipante e partita', 'err');
   const g = id => document.getElementById(id)?.value || '';
   const eh = g('adm-ovr-eh'), ea = g('adm-ovr-ea');
-  const hasEsatto = eh !== '' && ea !== '';
+  const hasEsatto = eh !== '' || ea !== '';   // basta un campo, l'altro vale 0
+  const numOr0 = v => { const n = Number(v); return (v === '' || isNaN(n)) ? 0 : n; };
   const pred = {
     secco    : g('adm-ovr-secco') || null,
     triEsito : g('adm-ovr-te') || null,
     triGgng  : g('adm-ovr-tg') || null,
     triOu    : g('adm-ovr-to') || null,
-    esattoH  : hasEsatto ? Number(eh) : null,
-    esattoA  : hasEsatto ? Number(ea) : null,
+    esattoH  : hasEsatto ? numOr0(eh) : null,
+    esattoA  : hasEsatto ? numOr0(ea) : null,
     marcatore: g('adm-ovr-marc') || null,
     updatedAt: Date.now(), byAdmin: true
   };
