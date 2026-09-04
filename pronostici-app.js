@@ -355,6 +355,11 @@ async function createLega() {
       info: { nome: legaNom, adminUid: uid, isPrivate, createdAt: Date.now() },
       partecipanti: { [uid]: { nome: S.user.nome, joinedAt: Date.now() } }
     };
+    // Copia il calendario partite globale (caricato dal superadmin): uguale per tutte le leghe.
+    try {
+      const gfx = (await db.ref('pronostici/fixtures').once('value')).val();
+      if (gfx) setObj.fixtures = gfx;
+    } catch(e) { /* nessun calendario globale disponibile */ }
     // L'hash finisce in un nodo separato non leggibile dai non-membri:
     // le regole confrontano la "prova" fornita al join senza esporlo.
     if (isPrivate) setObj.secret = { pwdHash: await sha256(pwd) };
@@ -1452,7 +1457,28 @@ function renderSuperadmin() {
           ? `<p class="ok-text">✓ ${nSquadre} squadre, ${nGiocatori} giocatori (database globale)</p>`
           : `<p class="admin-hint">Nessun database globale ancora caricato</p>`}
       </div>
+    </div>
+
+    <div class="admin-section">
+      <div class="admin-section-header" onclick="toggleAdminSection('gfx')">
+        <h3>🗓️ Calendario Globale Partite</h3>
+        <span class="admin-toggle-icon open material-icons-round" id="adm-icon-gfx">expand_more</span>
+      </div>
+      <div class="admin-section-body" id="adm-body-gfx">
+        <p class="admin-hint">Carica il JSON del calendario (stesso formato dell'import lega). Vale per <strong>tutte le leghe che verranno create</strong>: ogni nuova lega eredita queste partite. Le leghe già esistenti possono caricarlo dal loro tab Admin.</p>
+        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
+          <input type="file" id="gfx-file" accept=".json" style="color:var(--text2);font-size:.85rem">
+          <button class="btn-secondary" onclick="uploadGlobalFixtures()"><span class="material-icons-round">upload</span> Carica calendario globale</button>
+        </div>
+        <p class="admin-hint" id="gfx-count">Verifica calendario…</p>
+      </div>
     </div>`;
+
+  db.ref('pronostici/fixtures').once('value').then(s => {
+    const n = s.exists() ? Object.keys(s.val()).length : 0;
+    const c = document.getElementById('gfx-count');
+    if (c) { c.textContent = n ? `✓ ${n} partite nel calendario globale` : 'Nessun calendario globale ancora caricato'; c.className = n ? 'ok-text' : 'admin-hint'; }
+  }).catch(() => {});
 }
 
 function renderAdmin() {
@@ -1618,9 +1644,15 @@ function renderAdmin() {
           <div class="admin-actions"><button class="btn-primary" onclick="saveGiornateDeadlines()"><span class="material-icons-round">save</span> Salva deadline giornate</button></div>
         </div>
 
-        <!-- Import partite via JSON -->
+        <!-- Calendario ufficiale (dal superadmin) -->
         <div class="fx-block">
-          <div class="fx-block-title">📥 Importa partite (JSON) <span class="fx-block-hint">— genero io il calendario</span></div>
+          <div class="fx-block-title">📅 Carica calendario ufficiale <span class="fx-block-hint">— le partite caricate dal superadmin, uguali per tutte le leghe</span></div>
+          <div class="admin-actions"><button class="btn-primary" onclick="importGlobalFixtures()"><span class="material-icons-round">cloud_download</span> Carica calendario ufficiale</button></div>
+        </div>
+
+        <!-- Import partite via JSON (alternativa manuale) -->
+        <div class="fx-block">
+          <div class="fx-block-title">📥 Importa partite (JSON) <span class="fx-block-hint">— alternativa: incolla il calendario</span></div>
           <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","giornata":1,"kickoff":...,"deadline":...,"competizione":"Champions League"}]'></textarea>
           <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
         </div>
@@ -1820,33 +1852,77 @@ async function uploadDatabase() {
   }
 }
 
-// ── Admin: gestione partite europee (fixtures) ──
+// ── Fixtures: parser condiviso (usato da import lega e upload globale superadmin) ──
+// Restituisce una mappa { key: fixtureObj } con key = eventId/matchid (stabile).
+function fixturesFromJson(data) {
+  const out = {};
+  for (const f of data) {
+    if (!f.homeSofaId || !f.awaySofaId) continue;
+    const homeSofaId = String(f.homeSofaId), awaySofaId = String(f.awaySofaId);
+    const kickoff = typeof f.kickoff === 'number' ? f.kickoff : new Date(f.kickoff).getTime();
+    const key = String(f.eventId != null ? f.eventId : (f.matchid != null ? f.matchid : `${homeSofaId}-${awaySofaId}-${kickoff}`));
+    out[key] = {
+      home: f.home || '', away: f.away || '',
+      homeSofaId, awaySofaId,
+      competizione: f.competizione || '',
+      giornata: f.giornata != null ? Number(f.giornata) : null,
+      kickoff,
+      deadline: f.deadline != null ? Number(f.deadline) : null,   // prima partita della settimana
+      status: 'scheduled'
+    };
+  }
+  return out;
+}
+
+// ── Admin lega: importa partite da JSON incollato ──
 async function importFixtures() {
   if (!S.isAdmin) return;
   const ta = document.getElementById('adm-fx-json');
   let data;
   try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
   if (!Array.isArray(data)) return toast('Il JSON deve essere un array di partite', 'err');
-  const base = db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`);
-  const updates = {}; let n = 0;
-  for (const f of data) {
-    if (!f.homeSofaId || !f.awaySofaId) continue;
-    const key = f.eventId ? String(f.eventId) : base.push().key;
-    updates[key] = {
-      home: f.home || '', away: f.away || '',
-      homeSofaId: String(f.homeSofaId), awaySofaId: String(f.awaySofaId),
-      competizione: f.competizione || '',
-      giornata: f.giornata != null ? Number(f.giornata) : null,
-      kickoff: typeof f.kickoff === 'number' ? f.kickoff : new Date(f.kickoff).getTime(),
-      deadline: f.deadline != null ? Number(f.deadline) : null,   // prima partita della settimana
-      status: 'scheduled'
-    };
-    n++;
-  }
+  const updates = fixturesFromJson(data);
+  const n = Object.keys(updates).length;
   if (!n) return toast('Nessuna partita valida nel JSON', 'err');
   loading(true);
-  try { await base.update(updates); toast(`✅ ${n} partite importate`, 'ok'); }
+  try { await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates); toast(`✅ ${n} partite importate`, 'ok'); }
   catch(e) { toast('Errore import: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+// ── Admin lega: carica il calendario ufficiale (globale) nella lega ──
+async function importGlobalFixtures() {
+  if (!S.isAdmin) return;
+  loading(true);
+  try {
+    const gfx = (await db.ref('pronostici/fixtures').once('value')).val() || {};
+    const keys = Object.keys(gfx);
+    if (!keys.length) { loading(false); return toast('Nessun calendario globale caricato dal superadmin', 'err', 5000); }
+    // Aggiorna solo i campi del calendario, preservando eventuali risultati/pronostici già presenti.
+    const updates = {};
+    for (const [id, f] of Object.entries(gfx)) {
+      for (const k of ['home','away','homeSofaId','awaySofaId','competizione','giornata','kickoff','deadline']) updates[`${id}/${k}`] = f[k];
+    }
+    await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates);
+    toast(`✅ Calendario ufficiale caricato (${keys.length} partite)`, 'ok', 5000);
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
+}
+
+// ── Superadmin: carica il calendario GLOBALE (uguale per tutte le leghe create) ──
+async function uploadGlobalFixtures() {
+  if (!S.isSuperadmin) return toast('Solo il superadmin', 'err');
+  const input = document.getElementById('gfx-file');
+  if (!input?.files?.length) return toast('Seleziona il file JSON del calendario', 'err');
+  let data;
+  try { data = JSON.parse(await input.files[0].text()); } catch(e) { return toast('JSON non valido', 'err'); }
+  if (!Array.isArray(data)) return toast('Il JSON deve essere un array di partite', 'err');
+  const map = fixturesFromJson(data);
+  const n = Object.keys(map).length;
+  if (!n) return toast('Nessuna partita valida nel JSON', 'err');
+  loading(true);
+  try {
+    await db.ref('pronostici/fixtures').set(map);
+    toast(`✅ Calendario globale caricato: ${n} partite (per le nuove leghe)`, 'ok', 5000);
+  } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
 async function removeFixture(id) {

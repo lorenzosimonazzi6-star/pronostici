@@ -16,6 +16,11 @@
         ".write": "auth != null && root.child('pronostici/config/superadminUid').val() === auth.uid"
       },
 
+      "fixtures": {
+        ".read": "auth != null",
+        ".write": "auth != null && root.child('pronostici/config/superadminUid').val() === auth.uid"
+      },
+
       "users": {
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
