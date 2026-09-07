@@ -1472,7 +1472,7 @@ function renderSuperadmin() {
         <span class="admin-toggle-icon open material-icons-round" id="adm-icon-gfx">expand_more</span>
       </div>
       <div class="admin-section-body" id="adm-body-gfx">
-        <p class="admin-hint">Carica il JSON del calendario (stesso formato dell'import lega). Vale per <strong>tutte le leghe che verranno create</strong>: ogni nuova lega eredita queste partite. Le leghe già esistenti possono caricarlo dal loro tab Admin.</p>
+        <p class="admin-hint">Carica il JSON del calendario. Viene applicato a <strong>tutte le leghe</strong> (nuove ed esistenti): pronostici e risultati già inseriti sulle partite mantenute vengono preservati, le partite non più in calendario vengono rimosse.</p>
         <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
           <input type="file" id="gfx-file" accept=".json" style="color:var(--text2);font-size:.85rem">
           <button class="btn-secondary" onclick="uploadGlobalFixtures()"><span class="material-icons-round">upload</span> Carica calendario globale</button>
@@ -1914,7 +1914,7 @@ async function importGlobalFixtures() {
   } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
-// ── Superadmin: carica il calendario GLOBALE (uguale per tutte le leghe create) ──
+// ── Superadmin: carica il calendario GLOBALE e lo applica a TUTTE le leghe ──
 async function uploadGlobalFixtures() {
   if (!S.isSuperadmin) return toast('Solo il superadmin', 'err');
   const input = document.getElementById('gfx-file');
@@ -1925,10 +1925,36 @@ async function uploadGlobalFixtures() {
   const map = fixturesFromJson(data);
   const n = Object.keys(map).length;
   if (!n) return toast('Nessuna partita valida nel JSON', 'err');
+  const applyAll = confirm(`Carico ${n} partite come calendario globale e le applico a TUTTE le leghe esistenti.\n\n• I pronostici e i risultati già inseriti sulle partite mantenute vengono PRESERVATI.\n• Le partite non più in calendario (es. Conference) vengono RIMOSSE dalle leghe.\n\nProcedere?`);
   loading(true);
   try {
     await db.ref('pronostici/fixtures').set(map);
-    toast(`✅ Calendario globale caricato: ${n} partite (per le nuove leghe)`, 'ok', 5000);
+    let nLeghe = 0;
+    if (applyAll) {
+      const nomi = (await db.ref('pronostici/legheNomi').once('value')).val() || {};
+      for (const legaId of Object.keys(nomi)) {
+        const info = await db.ref(`pronostici/leghe/${legaId}/info`).once('value');
+        if (!info.exists()) continue;   // salta le voci orfane
+        const existing = (await db.ref(`pronostici/leghe/${legaId}/fixtures`).once('value')).val() || {};
+        const merged = {};
+        for (const [id, f] of Object.entries(map)) {
+          merged[id] = { ...f };
+          const ex = existing[id];
+          if (ex) {
+            if (ex.preds) merged[id].preds = ex.preds;                  // preserva i pronostici
+            if (ex.status === 'finished') {                            // preserva il risultato inserito
+              merged[id].status    = 'finished';
+              merged[id].homeGoals = ex.homeGoals ?? null;
+              merged[id].awayGoals = ex.awayGoals ?? null;
+              merged[id].scorers   = ex.scorers || [];
+            }
+          }
+        }
+        await db.ref(`pronostici/leghe/${legaId}/fixtures`).set(merged);
+        nLeghe++;
+      }
+    }
+    toast(`✅ Calendario globale: ${n} partite${applyAll ? ` · applicato a ${nLeghe} leghe` : ''}`, 'ok', 6000);
   } catch(e) { toast('Errore: ' + e.message, 'err'); } finally { loading(false); }
 }
 
