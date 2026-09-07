@@ -404,10 +404,17 @@ async function searchLeghe(query) {
   if (!snap.exists()) { resultsEl.innerHTML = '<p class="search-hint">Nessuna lega trovata</p>'; return; }
 
   const q = query.toLowerCase();
-  const matches = [];
+  const raw = [];
   snap.forEach(child => {
-    if (child.val().toLowerCase().includes(q)) matches.push({ id: child.key, nome: child.val() });
+    if (child.val().toLowerCase().includes(q)) raw.push({ id: child.key, nome: child.val() });
   });
+
+  // Scarta le voci "orfane": nome presente in legheNomi ma lega non più esistente.
+  const checked = await Promise.all(raw.map(async m => {
+    try { return (await db.ref(`pronostici/leghe/${m.id}/info`).once('value')).exists() ? m : null; }
+    catch(e) { return null; }
+  }));
+  const matches = checked.filter(Boolean);
 
   if (matches.length === 0) {
     resultsEl.innerHTML = '<p class="search-hint">Nessuna lega trovata</p>';
