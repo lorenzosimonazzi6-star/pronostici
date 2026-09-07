@@ -92,6 +92,7 @@ let _legaListeners = [];      // refs con .on() attivo — per cleanup in exitLe
 let _globalListeners = [];    // listener globali (superadmin + database globale)
 let _globalAttached  = false;
 let _sceltaTimer     = null;  // interval del countdown scelta stagionale
+let sceltaBomberId   = null;  // bomber selezionato nella ricerca (tab Profilo)
 
 /* ═══════════════════════════════════════════════════════
    INIT FIREBASE
@@ -1096,6 +1097,7 @@ function renderProfilo() {
     return;
   }
 
+  sceltaBomberId = null;   // reset selezione bomber a ogni render del blocco di scelta
   html += `<div class="scelta-banner">
     <h3>🏆 Scegli la tua squadra europea e il bomber</h3>
     ${countdownBanner}
@@ -1141,11 +1143,11 @@ function renderProfilo() {
       </div>
       <div class="form-group" style="margin-bottom:.5rem">
         <label>Bomber</label>
-        <input type="text" id="scelta-gio-search" class="scelta-select" style="margin-bottom:.4rem"
-               placeholder="🔎 Cerca per nome…" oninput="refreshSceltaGiocatori()">
-        <select id="scelta-giocatore" class="scelta-select" size="8">
-          <option value="">— Scegli bomber —</option>
-        </select>
+        <input type="text" id="scelta-gio-search" class="scelta-select" style="margin-bottom:.5rem"
+               placeholder="🔎 Cerca il tuo bomber per nome…" oninput="refreshSceltaGiocatori()"
+               autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div id="scelta-gio-selected" class="gio-selected" style="display:none"></div>
+        <div id="scelta-gio-results" class="gio-results"></div>
       </div>
     </div>
     <button class="btn-primary" onclick="salvaSceltaStagionale()">
@@ -1212,16 +1214,17 @@ function onBomberCompChange() {
 }
 
 // Ricostruisce la lista bomber (qualsiasi giocatore) filtrata per competizione + squadra + ruolo + testo
+const _normBomber = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
+  .replace(/ð/g,'d').replace(/þ/g,'th').replace(/ø/g,'o').replace(/ł/g,'l')
+  .replace(/æ/g,'ae').replace(/œ/g,'oe').replace(/ı/g,'i').replace(/ß/g,'ss');
+
 function refreshSceltaGiocatori() {
   const bcomp  = document.getElementById('scelta-bcomp')?.value || '';
   const fsq    = document.getElementById('scelta-fsquadra')?.value || '';
   const fruolo = document.getElementById('scelta-fruolo')?.value || '';
-  const sel    = document.getElementById('scelta-giocatore');
-  if (!sel) return;
-  const norm = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
-    .replace(/ð/g,'d').replace(/þ/g,'th').replace(/ø/g,'o').replace(/ł/g,'l')
-    .replace(/æ/g,'ae').replace(/œ/g,'oe').replace(/ı/g,'i').replace(/ß/g,'ss');
-  const q = norm(document.getElementById('scelta-gio-search')?.value || '').trim();
+  const box    = document.getElementById('scelta-gio-results');
+  if (!box) return;
+  const q = _normBomber(document.getElementById('scelta-gio-search')?.value || '').trim();
   const okSquadre = new Set(
     Object.entries(S.database.squadre)
       .filter(([, s]) => !bcomp || s.competizione === bcomp)
@@ -1232,27 +1235,63 @@ function refreshSceltaGiocatori() {
     .filter(([, g]) => okSquadre.has(g.squadraId))
     .filter(([, g]) => !fsq || g.squadraId === fsq)
     .filter(([, g]) => !fruolo || g.ruolo === fruolo)
-    .filter(([, g]) => !q || norm(g.nome).includes(q))
-    .sort((a, b) => a[1].nome.localeCompare(b[1].nome));
-  // Cap per non renderizzare migliaia di opzioni: se troppi e nessuna ricerca, invita a filtrare
-  if (giocatori.length > 300 && !q && !fsq) {
-    sel.innerHTML = `<option value="">${giocatori.length} giocatori — affina con competizione/squadra/ruolo o cerca per nome</option>`;
+    .filter(([, g]) => !q || _normBomber(g.nome).includes(q))
+    .sort((a, b) => {
+      // A parità, chi inizia con la query viene prima
+      if (q) {
+        const as = _normBomber(a[1].nome).startsWith(q), bs = _normBomber(b[1].nome).startsWith(q);
+        if (as !== bs) return as ? -1 : 1;
+      }
+      return a[1].nome.localeCompare(b[1].nome);
+    });
+
+  const total = giocatori.length;
+  // Senza ricerca né filtro squadra, non riversare migliaia di righe: invita a cercare
+  if (!q && !fsq && total > 60) {
+    box.innerHTML = `<div class="gio-empty"><span class="material-icons-round">search</span>${total} giocatori — scrivi un nome o filtra per competizione/squadra/ruolo</div>`;
     return;
   }
-  sel.innerHTML = '<option value="">— Scegli bomber —</option>' +
-    giocatori.map(([id, g]) => {
-      const t = taken.players.has(id);
-      return `<option value="${esc(id)}" ${t ? 'disabled' : ''}>${esc(g.nome)} — ${esc(g.squadraNome || '')}${g.ruolo ? ' (' + esc(g.ruolo) + ')' : ''}${t ? ' — già scelto' : ''}</option>`;
-    }).join('');
+  if (!total) {
+    box.innerHTML = `<div class="gio-empty">Nessun giocatore trovato</div>`;
+    return;
+  }
+  const CAP = 60;
+  const shown = giocatori.slice(0, CAP);
+  box.innerHTML = shown.map(([id, g]) => {
+    const t   = taken.players.has(id);
+    const cls = 'gio-row' + (sceltaBomberId === id ? ' selected' : '') + (t ? ' disabled' : '');
+    return `<button type="button" class="${cls}" ${t ? 'disabled' : ''} onclick="selectBomber('${esc(id)}')">
+        <span class="gio-name">${esc(g.nome)}</span>
+        <span class="gio-meta">${esc(g.squadraNome || '')}${g.ruolo ? ' · ' + esc(g.ruolo) : ''}${t ? ' · già scelto' : ''}</span>
+      </button>`;
+  }).join('');
+  if (total > shown.length) {
+    box.innerHTML += `<div class="gio-empty">…e altri ${total - shown.length}. Affina la ricerca per trovarlo.</div>`;
+  }
+}
+
+// Seleziona il bomber dalla lista di ricerca
+function selectBomber(id) {
+  const g = S.database.giocatori?.[id];
+  if (!g) return;
+  sceltaBomberId = id;
+  const chip = document.getElementById('scelta-gio-selected');
+  if (chip) {
+    chip.style.display = '';
+    chip.innerHTML = `<span class="material-icons-round">check_circle</span>
+      <span class="gio-sel-name"><strong>${esc(g.nome)}</strong>
+      <span class="gio-meta">${esc(g.squadraNome || '')}${g.ruolo ? ' · ' + esc(g.ruolo) : ''}</span></span>`;
+  }
+  refreshSceltaGiocatori();   // riflette l'evidenziazione della riga selezionata
 }
 
 async function salvaSceltaStagionale() {
   if (!S.user?.legaId) return;
   if (sceltaScaduta()) return toast('Deadline scaduta — la scelta stagionale non è più modificabile', 'err', 5000);
   const squadraId   = document.getElementById('scelta-squadra')?.value;
-  const giocatoreId = document.getElementById('scelta-giocatore')?.value;
+  const giocatoreId = sceltaBomberId;
   if (!squadraId)   return toast('Seleziona una squadra', 'err');
-  if (!giocatoreId) return toast('Seleziona un giocatore', 'err');
+  if (!giocatoreId) return toast('Cerca e seleziona il tuo bomber', 'err');
 
   const squadra   = S.database.squadre[squadraId];
   const giocatore = S.database.giocatori[giocatoreId];
