@@ -795,6 +795,46 @@ function renderMiaSquadra() {
       }).join('')}</div></div>`;
   }
   el.innerHTML = html;
+  refreshBoxMarc();   // popola la lista tappabile del marcatore (compatibile iOS)
+}
+
+// Lista tappabile del marcatore (evita i problemi dei <select> su iOS Safari)
+function refreshBoxMarc() {
+  const box = document.getElementById('box-marc-results');
+  if (!box) return;
+  const f = S.fixtures[draftBox.fixtureId];
+  if (!f) { box.innerHTML = ''; return; }
+  const players = [...playersOfSofaTeam(f.homeSofaId), ...playersOfSofaTeam(f.awaySofaId)];
+  const q = _normBomber(document.getElementById('box-marc-search')?.value || '').trim();
+  const list = players.filter(([, g]) => !q || _normBomber(g.nome).includes(q));
+
+  const chip = document.getElementById('box-marc-selected');
+  if (chip) {
+    const g = draftBox.marcatore ? players.find(([id]) => id === draftBox.marcatore)?.[1] : null;
+    if (g) {
+      chip.style.display = '';
+      chip.innerHTML = `<span class="material-icons-round">sports_soccer</span>
+        <span class="gio-sel-name"><strong>${esc(g.nome)}</strong>
+        <span class="gio-meta">${esc(g.squadraNome || '')}${g.ruolo ? ' · ' + esc(g.ruolo) : ''}</span></span>`;
+    } else { chip.style.display = 'none'; chip.innerHTML = ''; }
+  }
+
+  const noneCls = 'gio-row gio-row-none' + (!draftBox.marcatore ? ' selected' : '');
+  const none = `<button type="button" class="${noneCls}" onclick="selectBoxMarc('')">
+      <span class="gio-name">— Nessun marcatore —</span></button>`;
+  const rows = list.map(([id, g]) => {
+    const cls = 'gio-row' + (draftBox.marcatore === id ? ' selected' : '');
+    return `<button type="button" class="${cls}" onclick="selectBoxMarc('${esc(id)}')">
+        <span class="gio-name">${esc(g.nome)}</span>
+        <span class="gio-meta">${esc(g.squadraNome || '')}${g.ruolo ? ' · ' + esc(g.ruolo) : ''}</span>
+      </button>`;
+  }).join('');
+  box.innerHTML = none + (rows || `<div class="gio-empty">Nessun giocatore trovato</div>`);
+}
+
+function selectBoxMarc(id) {
+  draftBox.marcatore = id || null;
+  refreshBoxMarc();
 }
 
 // Inizializza il draft locale dai valori salvati della partita corrente (una volta per partita)
@@ -871,10 +911,11 @@ function buildBoxPrediction(f) {
 
     ${allPlayers.length ? `<div class="combo-group box-sec">
       <label>⚽ Marcatore <span class="pts-tag">+3</span></label>
-      <select id="box-marc" class="scelta-select" onchange="draftBox.marcatore=this.value||null">
-        <option value="">— Nessuno —</option>
-        ${allPlayers.map(([id, g]) => `<option value="${esc(id)}" ${draftBox.marcatore === id ? 'selected' : ''}>${esc(g.nome)} (${esc(g.squadraNome || '')})</option>`).join('')}
-      </select>
+      <input type="text" id="box-marc-search" class="scelta-select" style="margin-bottom:.5rem"
+             placeholder="🔎 Cerca un marcatore…" oninput="refreshBoxMarc()"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="box-marc-selected" class="gio-selected" style="display:none"></div>
+      <div id="box-marc-results" class="gio-results"></div>
     </div>` : ''}
 
     <div style="margin-top:.75rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
