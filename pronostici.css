@@ -1405,6 +1405,56 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .gio-empty .material-icons-round { font-size: 1.1rem; }
 
 /* ═══════════════════════════════════════════════
+   STATISTICHE
+═══════════════════════════════════════════════ */
+.stat-table td { vertical-align: middle; }
+.stat-comp { display: block; font-size: .7rem; color: var(--text3); margin-top: .1rem; }
+.stat-empty { color: var(--text3); font-style: italic; font-size: .82rem; }
+
+.stat-users { display: flex; flex-direction: column; gap: .5rem; }
+.stat-user {
+  background: var(--bg3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); overflow: hidden;
+}
+.stat-user > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+  flex-wrap: wrap; padding: .7rem .85rem; cursor: pointer; user-select: none;
+  list-style: none;
+}
+.stat-user > summary::-webkit-details-marker { display: none; }
+.stat-user > summary::after {
+  content: 'expand_more'; font-family: 'Material Icons Round';
+  color: var(--text3); font-size: 1.2rem; transition: transform .2s; margin-left: auto;
+}
+.stat-user[open] > summary::after { transform: rotate(180deg); }
+.stat-user-name { font-weight: 700; font-size: .95rem; display: flex; align-items: center; }
+.stat-user-badges { display: flex; gap: .35rem; flex-wrap: wrap; }
+.stat-user-team, .stat-user-bomber {
+  font-size: .74rem; font-weight: 600; padding: .12rem .5rem; border-radius: 20px;
+}
+.stat-user-team   { background: color-mix(in srgb, var(--accent) 18%, var(--bg2)); color: var(--accent); }
+.stat-user-bomber { background: color-mix(in srgb, var(--accent3) 18%, var(--bg2)); color: var(--accent3); }
+
+.stat-fx-list { border-top: 1px solid var(--border); padding: .4rem .5rem .6rem; display: flex; flex-direction: column; gap: .3rem; }
+.stat-fx-empty { border-top: 1px solid var(--border); padding: .7rem .85rem; color: var(--text3); font-size: .82rem; }
+.stat-fx-row {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem;
+}
+.stat-fx-match { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.stat-fx-teams { font-size: .86rem; font-weight: 600; }
+.stat-fx-vs { color: var(--text3); font-weight: 400; font-size: .78rem; }
+.stat-fx-meta { font-size: .72rem; color: var(--text3); }
+.stat-fx-pred { display: flex; align-items: center; gap: .4rem; flex-shrink: 0; text-align: right; }
+.stat-pred { font-size: .8rem; color: var(--text); }
+.stat-pred.none, .stat-pred.locked { color: var(--text3); font-style: italic; }
+.stat-pts {
+  font-size: .74rem; font-weight: 700; color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  border: 1px solid var(--ok); border-radius: 20px; padding: .05rem .4rem;
+}
+
+/* ═══════════════════════════════════════════════
    ADMIN MATCH ROW — CASCADING SELECTS
 ═══════════════════════════════════════════════ */
 .inp-comp-sel {

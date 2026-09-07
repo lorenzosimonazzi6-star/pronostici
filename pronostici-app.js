@@ -631,16 +631,18 @@ function loadLega(legaId) {
   // ── Partecipanti ──
   _on(`pronostici/leghe/${legaId}/partecipanti`, snap => {
     S.parti = snap.val() || {};
-    if (S.tab === 'classifica') renderClassifica();
-    if (S.tab === 'admin')      renderAdmin();
+    if (S.tab === 'classifica')   renderClassifica();
+    if (S.tab === 'statistiche')  renderStatistiche();
+    if (S.tab === 'admin')        renderAdmin();
   });
 
   // ── Fixtures (partite europee) ──
   _on(`pronostici/leghe/${legaId}/fixtures`, snap => {
     S.fixtures = snap.val() || {};
-    if (S.tab === 'schedina')   renderMiaSquadra();
-    if (S.tab === 'classifica') renderClassifica();
-    if (S.tab === 'admin')      renderAdmin();
+    if (S.tab === 'schedina')     renderMiaSquadra();
+    if (S.tab === 'classifica')   renderClassifica();
+    if (S.tab === 'statistiche')  renderStatistiche();
+    if (S.tab === 'admin')        renderAdmin();
   });
 
   // ── Punti bomber (importati) ──
@@ -661,8 +663,9 @@ function loadLega(legaId) {
   _on(`pronostici/leghe/${legaId}/scelteStagionali`, snap => {
     S.scelteStagionali = snap.val() || {};
     S.miaScelta = S.scelteStagionali[uid] || null;
-    if (S.tab === 'schedina') renderMiaSquadra();
-    if (S.tab === 'profilo')  renderProfilo();
+    if (S.tab === 'schedina')     renderMiaSquadra();
+    if (S.tab === 'profilo')      renderProfilo();
+    if (S.tab === 'statistiche')  renderStatistiche();
   });
 
   showTab(S.tab);
@@ -679,10 +682,11 @@ function showTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === `tab-${tab}`));
 
-  if (tab === 'schedina')   renderMiaSquadra();
-  if (tab === 'classifica') renderClassifica();
-  if (tab === 'admin')      renderAdmin();
-  if (tab === 'profilo')    renderProfilo();
+  if (tab === 'schedina')    renderMiaSquadra();
+  if (tab === 'classifica')  renderClassifica();
+  if (tab === 'statistiche') renderStatistiche();
+  if (tab === 'admin')       renderAdmin();
+  if (tab === 'profilo')     renderProfilo();
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -1501,6 +1505,114 @@ function renderClassifica() {
         <thead><tr><th>#</th><th>Nome</th><th>Punti</th></tr></thead>
         <tbody>${body}</tbody>
       </table>
+    </div>`;
+}
+
+/* ═══════════════════════════════════════════════════════
+   RENDER STATISTICHE — tutte le scelte degli utenti
+═══════════════════════════════════════════════════════ */
+// Partite della squadra (per sofaId), ordinate per calcio d'inizio
+function fixturesOfSofa(sofa) {
+  if (!sofa) return [];
+  return Object.entries(S.fixtures || {})
+    .map(([id, f]) => ({ id, ...f }))
+    .filter(f => String(f.homeSofaId) === String(sofa) || String(f.awaySofaId) === String(sofa))
+    .sort((a, b) => (a.kickoff || 0) - (b.kickoff || 0));
+}
+
+function renderStatistiche() {
+  const el = document.getElementById('statistiche-content');
+  if (!el) return;
+  const parts = Object.keys(S.parti || {});
+  if (!parts.length) { el.innerHTML = emptyState('insights', 'Nessun partecipante nella lega'); return; }
+
+  const now = Date.now();
+  const nomeOf = pid => S.parti[pid]?.nome || '?';
+  parts.sort((a, b) => nomeOf(a).localeCompare(nomeOf(b)));
+
+  const nScelte = parts.filter(pid => S.scelteStagionali?.[pid]?.squadraId).length;
+
+  // ── Sezione 1: scelte stagionali (squadra + bomber) ──
+  const scelteRows = parts.map(pid => {
+    const sc   = S.scelteStagionali?.[pid];
+    const comp = sc?.squadraId ? (S.database.squadre?.[sc.squadraId]?.competizione || '') : '';
+    const squad  = sc?.squadraNome
+      ? `${esc(sc.squadraNome)}${comp ? `<span class="stat-comp">${esc(comp)}</span>` : ''}`
+      : '<span class="stat-empty">— non scelta —</span>';
+    const bomber = sc?.giocatoreName ? `🎯 ${esc(sc.giocatoreName)}` : '<span class="stat-empty">—</span>';
+    return `<tr class="${pid === uid ? 'my-row' : ''}">
+      <td class="nome-cell">${esc(nomeOf(pid))}${pid === uid ? '<span class="you-badge">Tu</span>' : ''}</td>
+      <td>${squad}</td>
+      <td>${bomber}</td>
+    </tr>`;
+  }).join('');
+
+  // ── Sezione 2: pronostici partita per utente ──
+  const userBlocks = parts.map(pid => {
+    const sc   = S.scelteStagionali?.[pid];
+    const sofa = sc?.squadraId ? S.database.squadre?.[sc.squadraId]?.sofaId : null;
+    const fx   = fixturesOfSofa(sofa);
+    const isMe = pid === uid;
+
+    let inner;
+    if (!sc?.squadraId) {
+      inner = `<div class="stat-fx-empty">Nessuna squadra scelta.</div>`;
+    } else if (!fx.length) {
+      inner = `<div class="stat-fx-empty">Nessuna partita in calendario per ${esc(sc.squadraNome || '')}.</div>`;
+    } else {
+      inner = `<div class="stat-fx-list">` + fx.map(f => {
+        const locked  = f.status === 'finished' || now >= boxDeadline(f);
+        const visible = locked || isMe;               // i pronostici altrui restano nascosti fino alla deadline
+        const pred    = f.preds?.[pid];
+        const res     = f.status === 'finished' ? `${f.homeGoals}—${f.awayGoals}` : '';
+        const pts     = (f.status === 'finished' && pred) ? computeFixturePoints(f, pred) : null;
+        let predHtml;
+        if (!visible) predHtml = `<span class="stat-pred locked">🔒 nascosto fino alla deadline</span>`;
+        else if (pred) predHtml = `<span class="stat-pred">${esc(boxPredLabel(pred))}</span>`;
+        else predHtml = `<span class="stat-pred none">non pronosticato</span>`;
+        return `<div class="stat-fx-row">
+          <div class="stat-fx-match">
+            <span class="stat-fx-teams">${esc(f.home)} <span class="stat-fx-vs">vs</span> ${esc(f.away)}</span>
+            <span class="stat-fx-meta">${f.giornata != null ? f.giornata + 'ª · ' : ''}${res ? '<strong>' + res + '</strong>' : (locked ? 'in corso/da giocare' : '🔓 aperta')}</span>
+          </div>
+          <div class="stat-fx-pred">${predHtml}${pts != null ? `<span class="stat-pts">+${pts}</span>` : ''}</div>
+        </div>`;
+      }).join('') + `</div>`;
+    }
+
+    const badge = sc?.squadraNome
+      ? `<span class="stat-user-team">⚽ ${esc(sc.squadraNome)}</span>${sc?.giocatoreName ? `<span class="stat-user-bomber">🎯 ${esc(sc.giocatoreName)}</span>` : ''}`
+      : `<span class="stat-empty">nessuna scelta</span>`;
+
+    return `<details class="stat-user"${isMe ? ' open' : ''}>
+      <summary>
+        <span class="stat-user-name">${esc(nomeOf(pid))}${isMe ? '<span class="you-badge">Tu</span>' : ''}</span>
+        <span class="stat-user-badges">${badge}</span>
+      </summary>
+      ${inner}
+    </details>`;
+  }).join('');
+
+  el.innerHTML = `
+    <div class="classifica-block">
+      <div class="classifica-block-header">
+        <span class="material-icons-round">groups</span>
+        <h3>Scelte stagionali</h3>
+        <span class="classifica-subtitle">${nScelte}/${parts.length} hanno scelto squadra e bomber</span>
+      </div>
+      <table class="rank-table stat-table">
+        <thead><tr><th>Utente</th><th>Squadra</th><th>Bomber</th></tr></thead>
+        <tbody>${scelteRows}</tbody>
+      </table>
+    </div>
+
+    <div class="classifica-block" style="margin-top:1rem">
+      <div class="classifica-block-header">
+        <span class="material-icons-round">fact_check</span>
+        <h3>Pronostici per utente</h3>
+        <span class="classifica-subtitle">I pronostici altrui restano nascosti fino alla deadline</span>
+      </div>
+      <div class="stat-users">${userBlocks}</div>
     </div>`;
 }
 

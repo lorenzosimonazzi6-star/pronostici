@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=33">
+  <link rel="stylesheet" href="pronostici.css?v=34">
 </head>
 <body>
 
@@ -161,6 +161,10 @@
         <span class="material-icons-round">leaderboard</span>
         <span>Classifica</span>
       </button>
+      <button class="tab-btn" data-tab="statistiche" onclick="showTab('statistiche')">
+        <span class="material-icons-round">bar_chart</span>
+        <span>Statistiche</span>
+      </button>
       <button class="tab-btn admin-tab" data-tab="admin" onclick="showTab('admin')" style="display:none">
         <span class="material-icons-round">build</span>
         <span>Admin</span>
@@ -201,6 +205,19 @@
           <div class="empty-state">
             <span class="material-icons-round">leaderboard</span>
             <p>Nessun punteggio ancora</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── STATISTICHE ── -->
+      <div id="tab-statistiche" class="tab-panel">
+        <div class="panel-header">
+          <h2>Statistiche</h2>
+        </div>
+        <div id="statistiche-content">
+          <div class="empty-state">
+            <span class="material-icons-round">bar_chart</span>
+            <p>Nessuna scelta ancora</p>
           </div>
         </div>
       </div>
@@ -291,6 +308,6 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=33"></script>
+  <script src="pronostici-app.js?v=34"></script>
 </body>
 </html>
