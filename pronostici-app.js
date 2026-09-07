@@ -1936,21 +1936,26 @@ async function uploadGlobalFixtures() {
         const info = await db.ref(`pronostici/leghe/${legaId}/info`).once('value');
         if (!info.exists()) continue;   // salta le voci orfane
         const existing = (await db.ref(`pronostici/leghe/${legaId}/fixtures`).once('value')).val() || {};
-        const merged = {};
+        // update con una chiave per partita: le regole consentono la scrittura a
+        // livello di fixtures/$fxId (superadmin), non del nodo padre.
+        const upd = {};
         for (const [id, f] of Object.entries(map)) {
-          merged[id] = { ...f };
+          const fx = { ...f };
           const ex = existing[id];
           if (ex) {
-            if (ex.preds) merged[id].preds = ex.preds;                  // preserva i pronostici
-            if (ex.status === 'finished') {                            // preserva il risultato inserito
-              merged[id].status    = 'finished';
-              merged[id].homeGoals = ex.homeGoals ?? null;
-              merged[id].awayGoals = ex.awayGoals ?? null;
-              merged[id].scorers   = ex.scorers || [];
+            if (ex.preds) fx.preds = ex.preds;                  // preserva i pronostici
+            if (ex.status === 'finished') {                     // preserva il risultato inserito
+              fx.status    = 'finished';
+              fx.homeGoals = ex.homeGoals ?? null;
+              fx.awayGoals = ex.awayGoals ?? null;
+              fx.scorers   = ex.scorers || [];
             }
           }
+          upd[id] = fx;
         }
-        await db.ref(`pronostici/leghe/${legaId}/fixtures`).set(merged);
+        // rimuovi le partite non più in calendario (es. Conference)
+        for (const id of Object.keys(existing)) if (!map[id]) upd[id] = null;
+        await db.ref(`pronostici/leghe/${legaId}/fixtures`).update(upd);
         nLeghe++;
       }
     }
