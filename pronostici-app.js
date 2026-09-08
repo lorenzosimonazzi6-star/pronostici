@@ -2066,9 +2066,23 @@ function fixturesFromJson(data) {
       competizione: f.competizione || '',
       giornata: f.giornata != null ? Number(f.giornata) : null,
       kickoff,
-      deadline: f.deadline != null ? Number(f.deadline) : null,   // prima partita della settimana
+      deadline: null,   // calcolata sotto, per competizione+giornata
       status: 'scheduled'
     };
+  }
+  // Deadline "per competizione": per ogni (competizione, giornata) la deadline è il
+  // calcio d'inizio della PRIMA partita di quella coppa in quella giornata. Così ogni
+  // utente è bloccato all'inizio della prima gara della SUA competizione, non della
+  // Champions (es. giornata 1: la Champions gioca prima, l'Europa la settimana dopo).
+  const firstKick = {};   // "competizione||giornata" -> min kickoff
+  for (const f of Object.values(out)) {
+    if (f.giornata == null || !f.kickoff) continue;
+    const k = `${f.competizione}||${f.giornata}`;
+    if (firstKick[k] == null || f.kickoff < firstKick[k]) firstKick[k] = f.kickoff;
+  }
+  for (const f of Object.values(out)) {
+    const k = `${f.competizione}||${f.giornata}`;
+    f.deadline = (f.giornata != null && firstKick[k] != null) ? firstKick[k] : (f.kickoff || null);
   }
   return out;
 }
