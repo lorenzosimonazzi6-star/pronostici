@@ -80,6 +80,8 @@ let _globalListeners = [];    // listener globali (superadmin + database globale
 let _globalAttached  = false;
 let _sceltaTimer     = null;  // interval del countdown scelta stagionale
 let sceltaBomberId   = null;  // bomber selezionato nella ricerca (tab Profilo)
+let miaSelFx         = null;  // partita selezionata da pronosticare (tab La mia squadra)
+let statGiornata     = '';    // filtro giornata nella tab Statistiche ('' = tutte)
 
 /* ═══════════════════════════════════════════════════════
    INIT FIREBASE
@@ -753,24 +755,38 @@ function renderMiaSquadra() {
   }
   const now = Date.now();
   const fx = myFixtures();
-  // "Prossima": prima partita non finita con calcio d'inizio nel futuro.
-  const upcoming = fx.filter(f => f.status !== 'finished' && (f.kickoff || 0) > now);
-  const next = upcoming[0] || null;
+  // Partite pronosticabili (deadline non ancora passata): l'utente può compilare
+  // anche le giornate successive in anticipo. Le partite passate/finite vanno nello storico.
   const past = fx.filter(f => f.status === 'finished' || (f.kickoff || 0) <= now).sort((a, b) => (b.kickoff || 0) - (a.kickoff || 0));
+  const predictable = fx.filter(f => boxEditable(f));   // già ordinate per calcio d'inizio
+  if (!predictable.some(f => f.id === miaSelFx)) miaSelFx = predictable[0]?.id || null;
+  const selFx = predictable.find(f => f.id === miaSelFx) || null;
 
-  const gd = next ? boxDeadline(next) : null;
+  const gd = selFx ? boxDeadline(selFx) : null;
   let html = `<div class="sch-header">
     <div class="sch-meta">
       <span class="badge-round">⚽ ${esc(S.miaScelta.squadraNome)}</span>
       <span class="badge-round">🎯 ${esc(S.miaScelta.giocatoreName)}</span>
-      ${next?.giornata != null ? `<span class="badge-round">📅 ${next.giornata}ª giornata</span>` : ''}
+      ${selFx?.giornata != null ? `<span class="badge-round">📅 ${selFx.giornata}ª giornata</span>` : ''}
     </div>
     ${gd ? `<p style="font-size:.8rem;color:var(--text3);margin-top:.35rem">⏰ Pronostici modificabili fino a <strong>${fmtDateFull(gd)}</strong></p>` : ''}
   </div>`;
 
-  html += next
-    ? buildBoxPrediction(next)
-    : `<div class="scelta-banner scelta-banner-cta"><span class="material-icons-round">event_busy</span><span>Nessuna prossima partita in programma per la tua squadra.</span></div>`;
+  if (selFx) {
+    if (predictable.length > 1) {
+      html += `<div class="sch-fx-picker">${predictable.map(f => {
+        const done = !!f.preds?.[uid];
+        return `<button class="sch-fx-chip ${f.id === miaSelFx ? 'active' : ''}" onclick="selectMiaFx('${f.id}')">
+          <span class="sch-fx-chip-g">${f.giornata != null ? f.giornata + 'ª' : '—'}</span>
+          <span class="sch-fx-chip-t">${esc(f.home)}–${esc(f.away)}</span>
+          ${done ? '<span class="sch-fx-chip-done material-icons-round">check_circle</span>' : ''}
+        </button>`;
+      }).join('')}</div>`;
+    }
+    html += buildBoxPrediction(selFx);
+  } else {
+    html += `<div class="scelta-banner scelta-banner-cta"><span class="material-icons-round">event_busy</span><span>Nessuna partita aperta al pronostico. Le prossime giornate compariranno qui appena disponibili.</span></div>`;
+  }
 
   if (past.length) {
     html += `<div class="classifica-block"><div class="classifica-block-header">
@@ -788,6 +804,9 @@ function renderMiaSquadra() {
   el.innerHTML = html;
   refreshBoxMarc();   // popola la lista tappabile del marcatore (compatibile iOS)
 }
+
+// Cambia la partita selezionata da pronosticare (selettore giornate)
+function selectMiaFx(id) { miaSelFx = id; renderMiaSquadra(); }
 
 // Lista tappabile del marcatore (evita i problemi dei <select> su iOS Safari)
 function refreshBoxMarc() {
@@ -1491,7 +1510,6 @@ function renderStatistiche() {
   const parts = Object.keys(S.parti || {});
   if (!parts.length) { el.innerHTML = emptyState('insights', 'Nessun partecipante nella lega'); return; }
 
-  const now = Date.now();
   const nomeOf = pid => S.parti[pid]?.nome || '?';
   parts.sort((a, b) => nomeOf(a).localeCompare(nomeOf(b)));
 
@@ -1512,47 +1530,52 @@ function renderStatistiche() {
     </tr>`;
   }).join('');
 
-  // ── Sezione 2: pronostici partita per utente ──
+  // ── Sezione 2: pronostici partita per utente (con filtro giornata) ──
+  const giornate = [...new Set(Object.values(S.fixtures || {}).map(f => f.giornata).filter(g => g != null))]
+    .sort((a, b) => a - b);
+  if (statGiornata !== '' && !giornate.includes(Number(statGiornata))) statGiornata = '';
+  const gFilter = Number(statGiornata);
+
   const userBlocks = parts.map(pid => {
     const sc   = S.scelteStagionali?.[pid];
     const sofa = sc?.squadraId ? S.database.squadre?.[sc.squadraId]?.sofaId : null;
-    const fx   = fixturesOfSofa(sofa);
+    let fx     = fixturesOfSofa(sofa);
+    if (statGiornata !== '') fx = fx.filter(f => Number(f.giornata) === gFilter);
     const isMe = pid === uid;
+    const openAttr = (isMe || statGiornata !== '') ? ' open' : '';
 
     let inner;
     if (!sc?.squadraId) {
       inner = `<div class="stat-fx-empty">Nessuna squadra scelta.</div>`;
     } else if (!fx.length) {
-      inner = `<div class="stat-fx-empty">Nessuna partita in calendario per ${esc(sc.squadraNome || '')}.</div>`;
+      inner = `<div class="stat-fx-empty">${statGiornata !== '' ? `Nessuna partita in ${gFilter}ª giornata.` : 'Nessuna partita in calendario.'}</div>`;
     } else {
       inner = `<div class="stat-fx-list">` + fx.map(f => {
-        const locked  = f.status === 'finished' || now >= boxDeadline(f);
-        const visible = locked || isMe;               // i pronostici altrui restano nascosti fino alla deadline
-        const pred    = f.preds?.[pid];
-        const res     = f.status === 'finished' ? `${f.homeGoals}—${f.awayGoals}` : '';
-        const pts     = (f.status === 'finished' && pred) ? computeFixturePoints(f, pred) : null;
-        let predHtml;
-        if (!visible) predHtml = `<span class="stat-pred locked">🔒 nascosto fino alla deadline</span>`;
-        else if (pred) predHtml = `<span class="stat-pred">${esc(boxPredLabel(pred))}</span>`;
-        else predHtml = `<span class="stat-pred none">non pronosticato</span>`;
+        const pred = f.preds?.[pid];
+        const res  = f.status === 'finished' ? `${f.homeGoals}—${f.awayGoals}` : '';
+        const pts  = (f.status === 'finished' && pred) ? computeFixturePoints(f, pred) : null;
+        const predHtml = pred
+          ? `<span class="stat-pred">${esc(boxPredLabel(pred))}</span>`
+          : `<span class="stat-pred none">non pronosticato</span>`;
         return `<div class="stat-fx-row">
           <div class="stat-fx-match">
             <span class="stat-fx-teams">${esc(f.home)} <span class="stat-fx-vs">vs</span> ${esc(f.away)}</span>
-            <span class="stat-fx-meta">${f.giornata != null ? f.giornata + 'ª · ' : ''}${res ? '<strong>' + res + '</strong>' : (locked ? 'in corso/da giocare' : '🔓 aperta')}</span>
+            <span class="stat-fx-meta">${f.giornata != null ? f.giornata + 'ª · ' : ''}${res ? '<strong>' + res + '</strong>' : fmtDateFull(f.kickoff)}</span>
           </div>
           <div class="stat-fx-pred">${predHtml}${pts != null ? `<span class="stat-pts">+${pts}</span>` : ''}</div>
         </div>`;
       }).join('') + `</div>`;
     }
 
-    const badge = sc?.squadraNome
-      ? `<span class="stat-user-team">⚽ ${esc(sc.squadraNome)}</span>${sc?.giocatoreName ? `<span class="stat-user-bomber">🎯 ${esc(sc.giocatoreName)}</span>` : ''}`
-      : `<span class="stat-empty">nessuna scelta</span>`;
+    const nPred = fx.filter(f => f.preds?.[pid]).length;
+    const countLabel = sc?.squadraId
+      ? `${nPred}/${fx.length} pronostic${fx.length === 1 ? 'o' : 'i'}`
+      : '';
 
-    return `<details class="stat-user"${isMe ? ' open' : ''}>
+    return `<details class="stat-user"${openAttr}>
       <summary>
         <span class="stat-user-name">${esc(nomeOf(pid))}${isMe ? '<span class="you-badge">Tu</span>' : ''}</span>
-        <span class="stat-user-badges">${badge}</span>
+        ${countLabel ? `<span class="stat-user-count">${countLabel}</span>` : ''}
       </summary>
       ${inner}
     </details>`;
@@ -1575,11 +1598,19 @@ function renderStatistiche() {
       <div class="classifica-block-header">
         <span class="material-icons-round">fact_check</span>
         <h3>Pronostici per utente</h3>
-        <span class="classifica-subtitle">I pronostici altrui restano nascosti fino alla deadline</span>
+      </div>
+      <div class="stat-filter">
+        <label>Filtra per giornata</label>
+        <select class="scelta-select" onchange="statSetGiornata(this.value)">
+          <option value="">Tutte le giornate</option>
+          ${giornate.map(g => `<option value="${g}" ${String(statGiornata) === String(g) ? 'selected' : ''}>${g}ª giornata</option>`).join('')}
+        </select>
       </div>
       <div class="stat-users">${userBlocks}</div>
     </div>`;
 }
+
+function statSetGiornata(v) { statGiornata = v; renderStatistiche(); }
 
 /* ═══════════════════════════════════════════════════════
    RENDER ADMIN — con accordion

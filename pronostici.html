@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#120424">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="pronostici.css?v=36">
+  <link rel="stylesheet" href="pronostici.css?v=37">
 </head>
 <body>
 
@@ -162,7 +162,7 @@
         <span>Classifica</span>
       </button>
       <button class="tab-btn" data-tab="statistiche" onclick="showTab('statistiche')">
-        <span class="material-icons-round">bar_chart</span>
+        <span class="material-icons-round">query_stats</span>
         <span>Statistiche</span>
       </button>
       <button class="tab-btn admin-tab" data-tab="admin" onclick="showTab('admin')" style="display:none">
@@ -216,7 +216,7 @@
         </div>
         <div id="statistiche-content">
           <div class="empty-state">
-            <span class="material-icons-round">bar_chart</span>
+            <span class="material-icons-round">query_stats</span>
             <p>Nessuna scelta ancora</p>
           </div>
         </div>
@@ -270,7 +270,23 @@
           </section>
           <section class="reg-section">
             <h3>⏰ Deadline e modifiche</h3>
-            <p>Ogni pronostico è <strong>modificabile</strong> fino alla <strong>deadline della giornata</strong> (l'inizio della giornata di coppa), impostata dall'admin. Fino ad allora puoi cambiarlo quante volte vuoi; dopo la deadline si blocca.</p>
+            <p>Ogni pronostico è <strong>modificabile</strong> fino alla <strong>deadline della tua giornata</strong>. La deadline è <strong>automatica e specifica per competizione</strong>: coincide con il <strong>calcio d'inizio della prima partita della tua coppa</strong> in quella giornata. Così chi ha una squadra di Europa League non è vincolato agli orari della Champions. Fino alla deadline puoi cambiare il pronostico quante volte vuoi; dopo si blocca. Puoi anche pronosticare <strong>in anticipo le giornate successive</strong> dal tab <em>La mia squadra</em>.</p>
+            <div class="reg-deadlines">
+              <table class="reg-dl-table">
+                <thead><tr><th>Giornata</th><th>🔵 Champions</th><th>🟠 Europa</th></tr></thead>
+                <tbody>
+                  <tr><td>1ª</td><td>mar 08/09 · 18:45</td><td>mer 16/09 · 18:45</td></tr>
+                  <tr><td>2ª</td><td>mar 13/10 · 18:45</td><td>gio 15/10 · 18:45</td></tr>
+                  <tr><td>3ª</td><td>mar 20/10 · 18:45</td><td>gio 22/10 · 18:45</td></tr>
+                  <tr><td>4ª</td><td>mar 03/11 · 18:45</td><td>gio 05/11 · 18:45</td></tr>
+                  <tr><td>5ª</td><td>mar 24/11 · 18:45</td><td>gio 26/11 · 18:45</td></tr>
+                  <tr><td>6ª</td><td>mar 08/12 · 18:45</td><td>gio 10/12 · 18:45</td></tr>
+                  <tr><td>7ª</td><td>mar 19/01 · 18:45</td><td>gio 21/01 · 18:45</td></tr>
+                  <tr><td>8ª</td><td>mer 27/01 · 21:00</td><td>gio 28/01 · 21:00</td></tr>
+                </tbody>
+              </table>
+              <p class="reg-note">Orari in fuso Italia. Champions g1–g6 nel 2026, g7–g8 nel 2027 (idem Europa).</p>
+            </div>
           </section>
           <section class="reg-section">
             <h3>🏆 Classifica</h3>
@@ -308,6 +324,6 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 
-  <script src="pronostici-app.js?v=36"></script>
+  <script src="pronostici-app.js?v=37"></script>
 </body>
 </html>
