@@ -35,19 +35,6 @@ const SPECIAL_LABEL = {
   U15:'U1.5', O15:'O1.5', U25:'U2.5', O25:'O2.5', U35:'U3.5', O35:'O3.5'
 };
 
-// Le 8 giornate della fase campionato di Champions League 2026/27.
-// `def` = pre-compilazione (inizio giornata, primo giorno alle 18:45); l'admin può correggerla.
-const MATCHDAYS = [
-  { n: 1, label: '1ª giornata',  date: '8-9-10 set 2026', def: '2026-09-08T18:45' },
-  { n: 2, label: '2ª giornata',  date: '13-14 ott 2026',  def: '2026-10-13T18:45' },
-  { n: 3, label: '3ª giornata',  date: '20-21 ott 2026',  def: '2026-10-20T18:45' },
-  { n: 4, label: '4ª giornata',  date: '3-4 nov 2026',    def: '2026-11-03T18:45' },
-  { n: 5, label: '5ª giornata',  date: '24-25 nov 2026',  def: '2026-11-24T18:45' },
-  { n: 6, label: '6ª giornata',  date: '8-9 dic 2026',    def: '2026-12-08T18:45' },
-  { n: 7, label: '7ª giornata',  date: '19-20 gen 2027',  def: '2027-01-19T18:45' },
-  { n: 8, label: '8ª giornata',  date: '27 gen 2027',     def: '2027-01-27T18:45' }
-];
-
 const STORAGE_KEY = 'pron_v1';
 
 // Accesso superadmin nascosto: Ctrl+Shift+S → password. Qui è memorizzato solo
@@ -1410,28 +1397,6 @@ async function clearSceltaDeadline() {
   }
 }
 
-// ── Admin: deadline delle 8 giornate (inizio Champions) — bloccano i pronostici partita ──
-async function saveGiornateDeadlines() {
-  if (!S.isAdmin) return toast('Solo l\'admin di lega', 'err');
-  const updates = {}; let n = 0;
-  for (const md of MATCHDAYS) {
-    const v = document.getElementById(`adm-gio-deadline-${md.n}`)?.value;
-    if (!v) { updates[`${md.n}/deadline`] = null; continue; }  // vuota → rimuove
-    const ts = new Date(v).getTime();
-    if (isNaN(ts)) return toast(`Data non valida (${md.label})`, 'err');
-    updates[`${md.n}/deadline`] = ts; n++;
-  }
-  loading(true);
-  try {
-    await db.ref(`pronostici/leghe/${S.user.legaId}/info/giornate`).update(updates);
-    toast(`✅ Deadline salvate (${n} giornate)`, 'ok');
-  } catch(e) {
-    toast('Errore: ' + e.message, 'err');
-  } finally {
-    loading(false);
-  }
-}
-
 /* ═══════════════════════════════════════════════════════
    MOTORE SCORING
 ═══════════════════════════════════════════════════════ */
@@ -1826,34 +1791,10 @@ function renderAdmin() {
       </div>
       <div class="admin-section-body ${bodyCls('fx')}" id="adm-body-fx">
 
-        <!-- Deadline delle 8 giornate: bloccano i pronostici partita -->
-        <div class="fx-block">
-          <div class="fx-block-title">⏰ Deadline giornate <span class="fx-block-hint">— i pronostici di ogni giornata si bloccano all'orario impostato (inizio giornata). Lascia vuoto per non bloccare.</span></div>
-          <div class="md-grid">
-            ${MATCHDAYS.map(md => {
-              const saved = S.legaInfo?.giornate?.[md.n]?.deadline;
-              const val = toLocalDatetimeValue(saved) || md.def;
-              return `<div class="md-row">
-                <span class="md-label">${md.label}<br><span class="md-date">${md.date}</span></span>
-                <input type="datetime-local" id="adm-gio-deadline-${md.n}" style="color-scheme:dark" value="${val}">
-                <span class="md-status">${saved ? '🔒 ' + fmtDateFull(saved) : '—'}</span>
-              </div>`;
-            }).join('')}
-          </div>
-          <div class="admin-actions"><button class="btn-primary" onclick="saveGiornateDeadlines()"><span class="material-icons-round">save</span> Salva deadline giornate</button></div>
-        </div>
-
         <!-- Calendario ufficiale (dal superadmin) -->
         <div class="fx-block">
-          <div class="fx-block-title">📅 Carica calendario ufficiale <span class="fx-block-hint">— le partite caricate dal superadmin, uguali per tutte le leghe</span></div>
+          <div class="fx-block-title">📅 Carica calendario ufficiale <span class="fx-block-hint">— le partite caricate dal superadmin, uguali per tutte le leghe. Le deadline sono automatiche: inizio della prima gara di ogni competizione in quella giornata.</span></div>
           <div class="admin-actions"><button class="btn-primary" onclick="importGlobalFixtures()"><span class="material-icons-round">cloud_download</span> Carica calendario ufficiale</button></div>
-        </div>
-
-        <!-- Import partite via JSON (alternativa manuale) -->
-        <div class="fx-block">
-          <div class="fx-block-title">📥 Importa partite (JSON) <span class="fx-block-hint">— alternativa: incolla il calendario</span></div>
-          <textarea id="adm-fx-json" class="inp-team fx-json" placeholder='[{"home":"...","away":"...","homeSofaId":"...","awaySofaId":"...","giornata":1,"kickoff":...,"deadline":...,"competizione":"Champions League"}]'></textarea>
-          <div class="admin-actions"><button class="btn-secondary" onclick="importFixtures()"><span class="material-icons-round">download</span> Importa partite</button></div>
         </div>
 
         <!-- Inserimento risultati (manuale) -->
@@ -2085,21 +2026,6 @@ function fixturesFromJson(data) {
     f.deadline = (f.giornata != null && firstKick[k] != null) ? firstKick[k] : (f.kickoff || null);
   }
   return out;
-}
-
-// ── Admin lega: importa partite da JSON incollato ──
-async function importFixtures() {
-  if (!S.isAdmin) return;
-  const ta = document.getElementById('adm-fx-json');
-  let data;
-  try { data = JSON.parse(ta?.value || ''); } catch(e) { return toast('JSON non valido', 'err'); }
-  if (!Array.isArray(data)) return toast('Il JSON deve essere un array di partite', 'err');
-  const updates = fixturesFromJson(data);
-  const n = Object.keys(updates).length;
-  if (!n) return toast('Nessuna partita valida nel JSON', 'err');
-  loading(true);
-  try { await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures`).update(updates); toast(`✅ ${n} partite importate`, 'ok'); }
-  catch(e) { toast('Errore import: ' + e.message, 'err'); } finally { loading(false); }
 }
 
 // ── Admin lega: carica il calendario ufficiale (globale) nella lega ──
