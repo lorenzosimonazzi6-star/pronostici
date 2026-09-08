@@ -774,14 +774,16 @@ function renderMiaSquadra() {
 
   if (selFx) {
     if (predictable.length > 1) {
-      html += `<div class="sch-fx-picker">${predictable.map(f => {
-        const done = !!f.preds?.[uid];
-        return `<button class="sch-fx-chip ${f.id === miaSelFx ? 'active' : ''}" onclick="selectMiaFx('${f.id}')">
-          <span class="sch-fx-chip-g">${f.giornata != null ? f.giornata + 'ª' : '—'}</span>
-          <span class="sch-fx-chip-t">${esc(f.home)}–${esc(f.away)}</span>
-          ${done ? '<span class="sch-fx-chip-done material-icons-round">check_circle</span>' : ''}
-        </button>`;
-      }).join('')}</div>`;
+      html += `<div class="sch-fx-filter">
+        <label>Giornata da pronosticare</label>
+        <select class="scelta-select" onchange="selectMiaFx(this.value)">
+          ${predictable.map(f => {
+            const done = f.preds?.[uid] ? ' ✓' : '';
+            const g = f.giornata != null ? `${f.giornata}ª giornata — ` : '';
+            return `<option value="${esc(f.id)}" ${f.id === miaSelFx ? 'selected' : ''}>${g}${esc(f.home)} vs ${esc(f.away)}${done}</option>`;
+          }).join('')}
+        </select>
+      </div>`;
     }
     html += buildBoxPrediction(selFx);
   } else {
@@ -1456,18 +1458,23 @@ function renderClassifica() {
   if (!el) return;
 
   const fixtures = Object.values(S.fixtures || {});
+  const giornate = [...new Set(fixtures.map(f => f.giornata).filter(g => g != null))].sort((a, b) => a - b);
+
   const rows = Object.keys(S.parti).map(pid => {
     const bomberId = S.scelteStagionali?.[pid]?.giocatoreId;
-    let box = 0, bomber = 0;
+    const perG = {};             // giornata -> punti (box + bomber)
+    let sum = 0;
     for (const f of fixtures) {
       if (f.status !== 'finished') continue;
       const p = f.preds?.[pid];
-      if (p) box += computeFixturePoints(f, p);
+      let pg = p ? computeFixturePoints(f, p) : 0;
       // Punti bomber: +3 per ogni partita in cui il bomber ha segnato (cap per match)
-      if (bomberId && (f.scorers || []).includes(bomberId)) bomber += PTS_BOMBER;
+      if (bomberId && (f.scorers || []).includes(bomberId)) pg += PTS_BOMBER;
+      if (f.giornata != null) perG[f.giornata] = (perG[f.giornata] || 0) + pg;
+      sum += pg;
     }
     const adjust = Number(S.pointsAdjust?.[pid] || 0);
-    return { uid: pid, nome: S.parti[pid]?.nome || '?', total: box + bomber + adjust };
+    return { uid: pid, nome: S.parti[pid]?.nome || '?', perG, total: sum + adjust };
   }).sort((a, b) => b.total - a.total);
 
   const body = rows.length ? rows.map((r, i) => `
@@ -1477,6 +1484,29 @@ function renderClassifica() {
       <td class="pts-cell">${r.total}</td>
     </tr>`).join('')
     : `<tr><td colspan="3" style="text-align:center;color:var(--text3);padding:1.5rem">Nessun punto ancora</td></tr>`;
+
+  // Matrice punti per giornata (scroll orizzontale)
+  const perGiornataBlock = (rows.length && giornate.length) ? `
+    <div class="classifica-block" style="margin-top:1rem">
+      <div class="classifica-block-header">
+        <span class="material-icons-round">calendar_view_week</span>
+        <h3>Punti per giornata</h3>
+      </div>
+      <div class="gp-scroll">
+        <table class="rank-table gp-table">
+          <thead><tr><th>#</th><th class="gp-name">Nome</th>${giornate.map(g => `<th>${g}ª</th>`).join('')}<th>Tot</th></tr></thead>
+          <tbody>${rows.map((r, i) => `
+            <tr class="${r.uid === uid ? 'my-row' : ''}">
+              <td>${i + 1}</td>
+              <td class="gp-name nome-cell">${esc(r.nome)}${r.uid === uid ? '<span class="you-badge">Tu</span>' : ''}</td>
+              ${giornate.map(g => `<td class="gp-cell">${r.perG[g] != null ? r.perG[g] : '<span class="gp-dash">·</span>'}</td>`).join('')}
+              <td class="pts-cell">${r.total}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <p class="gp-hint">Punti di ogni giornata già conclusa (pronostici + bomber). "·" = nessun punto ancora.</p>
+    </div>` : '';
 
   el.innerHTML = `
     <div class="classifica-block">
@@ -1489,7 +1519,8 @@ function renderClassifica() {
         <thead><tr><th>#</th><th>Nome</th><th>Punti</th></tr></thead>
         <tbody>${body}</tbody>
       </table>
-    </div>`;
+    </div>
+    ${perGiornataBlock}`;
 }
 
 /* ═══════════════════════════════════════════════════════
