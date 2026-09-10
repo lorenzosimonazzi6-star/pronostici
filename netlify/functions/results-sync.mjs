@@ -2,7 +2,10 @@
 // results-sync — Netlify Scheduled Function (zero dipendenze: solo fetch)
 //
 // Ogni giorno recepisce da SofaScore i risultati + marcatori delle partite
-// europee già iniziate e non ancora chiuse, poi ricalcola i punti bomber.
+// europee già iniziate e non ancora chiuse e li salva sul DB. I punti (compresi
+// quelli del bomber, +3 per ogni partita europea in cui ha segnato) sono derivati
+// lato app dai marcatori salvati: qui NON si ricalcola nulla lato server, per
+// tenere al minimo le chiamate a SofaScore.
 // È idempotente: elabora solo le partite con status !== 'finished' iniziate da
 // almeno RESULT_DELAY_H ore; nei giorni senza nuove partite chiuse non fa alcuna
 // chiamata a SofaScore (costo RapidAPI ~zero fuori dalle giornate).
@@ -11,8 +14,6 @@
 //   RAPIDAPI_KEY               chiave RapidAPI per host sofascore.p.rapidapi.com
 //   FIREBASE_SERVICE_ACCOUNT   JSON del service account Firebase (grezzo o base64)
 //   FIREBASE_DB_URL            (opz.) URL del Realtime Database
-//   EURO_TOURNAMENTS           (opz.) id uniqueTournament europei, default "7,679,17015"
-//                              (Champions=7, Europa=679, Conference=17015)
 //   RESULT_DELAY_H             (opz.) ore dopo il kickoff prima di leggere il risultato, default 3
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -52,10 +53,6 @@ const DB_URL     = (process.env.FIREBASE_DB_URL
   || 'https://pronostici-eac95-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/$/, '');
 const SA_RAW     = process.env.FIREBASE_SERVICE_ACCOUNT || '';
 const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
-const EURO_TOURNAMENTS = new Set(
-  (process.env.EURO_TOURNAMENTS || '7,679,17015').split(',').map(s => Number(s.trim()))
-);
-const BOMBER_PTS_PER_MATCH = 3;
 
 // ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
 function serviceAccount() {
@@ -182,30 +179,8 @@ async function resolveMatch(f) {
   return out;
 }
 
-// Punti bomber stagionali: +3 per ogni partita europea in cui il giocatore ha
-// segnato (doppietta/tripletta contano comunque +3). Ricalcolo cumulativo.
-const _bomberCache = new Map(); // playerId → points|null
-async function bomberPoints(playerId, database) {
-  const k = String(playerId);
-  if (_bomberCache.has(k)) return _bomberCache.get(k);
-  let pts = null;
-  try {
-    const g = database.giocatori?.[k];
-    const teamSofa = g && database.squadre?.[g.squadraId]?.sofaId;
-    if (teamSofa) {
-      const events = (await lastMatches(teamSofa, 3))
-        .filter(e => isFinished(e) && EURO_TOURNAMENTS.has(e.tournament?.uniqueTournament?.id));
-      let scored = 0;
-      for (const ev of events) {
-        const scorers = await scorersOf(ev.id);
-        if (scorers.includes(k)) scored++;
-      }
-      pts = scored * BOMBER_PTS_PER_MATCH;
-    }
-  } catch (e) { console.error('bomberPoints', playerId, e.message); }
-  _bomberCache.set(k, pts);
-  return pts;
-}
+// I punti del bomber NON si ricalcolano piu' qui: l'app li deriva dai marcatori
+// (scorers) gia' salvati sulle partite, senza alcuna chiamata extra a SofaScore.
 
 // ── Handler ──────────────────────────────────────────────────────────────────
 export default async function handler() {
@@ -230,7 +205,7 @@ export default async function handler() {
   const db = { squadre: database?.squadre || {}, giocatori: database?.giocatori || {} };
   const cutoff = now - RESULT_DELAY_H * 3600 * 1000;
 
-  let fixturesClosed = 0, bombersUpdated = 0;
+  let fixturesClosed = 0;
 
   for (const [legaId, lega] of Object.entries(leghe || {})) {
     const fixtures = lega.fixtures || {};
@@ -247,28 +222,13 @@ export default async function handler() {
       updates[`${fxId}/status`]    = 'finished';
     }
 
-    const closedThisLega = Object.keys(updates).length > 0;
-    if (closedThisLega) {
+    if (Object.keys(updates).length) {
       await dbUpdate(`pronostici/leghe/${legaId}/fixtures`, updates);
       fixturesClosed += Object.keys(updates).filter(k => k.endsWith('/status')).length;
     }
-
-    // Ricalcolo bomber solo se in questa lega si è appena chiusa almeno una partita
-    if (!closedThisLega) continue;
-    const scelte = lega.scelteStagionali || {};
-    const bomberUpdates = {};
-    for (const [puid, sc] of Object.entries(scelte)) {
-      if (!sc?.giocatoreId) continue;
-      const pts = await bomberPoints(sc.giocatoreId, db);
-      if (pts != null) bomberUpdates[puid] = pts;
-    }
-    if (Object.keys(bomberUpdates).length) {
-      await dbUpdate(`pronostici/leghe/${legaId}/bomberPoints`, bomberUpdates);
-      bombersUpdated += Object.keys(bomberUpdates).length;
-    }
   }
 
-  const msg = `results-sync ok: ${fixturesClosed} partite chiuse, ${bombersUpdated} bomber aggiornati`;
+  const msg = `results-sync ok: ${fixturesClosed} partite chiuse (punti bomber: derivati lato app dai marcatori)`;
   console.log(msg);
   return new Response(msg);
 }

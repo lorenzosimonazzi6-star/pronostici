@@ -9,12 +9,13 @@ date della fase campionato (`PLAY_DATES`) e, se "ieri" non è fra queste, esce s
 fare nulla. Fuori dalle giornate quindi non tocca né SofaScore né il database. Per forzare
 comunque l'esecuzione (test / recuperi) imposta l'env `SYNC_FORCE=1`.
 
-Per ogni lega:
+Per ogni lega recepisce da SofaScore i **risultati + marcatori** delle partite già
+iniziate (da ≥ 3 ore) e non ancora chiuse → scrive `homeGoals/awayGoals/scorers/status='finished'`.
 
-1. recepisce da SofaScore i **risultati + marcatori** delle partite già iniziate
-   (da ≥ 3 ore) e non ancora chiuse → scrive `homeGoals/awayGoals/scorers/status='finished'`;
-2. se in quella lega si è chiusa almeno una partita, **ricalcola i punti bomber**
-   (+3 per ogni partita europea in cui il bomber ha segnato, doppietta/tripletta = +3).
+I **punti** sono derivati **lato app** dai marcatori salvati: la function **non ricalcola
+nulla** e non fa chiamate extra a SofaScore per il bomber. I punti del bomber (+3 per ogni
+partita europea in cui ha segnato, doppietta/tripletta = +3) sono calcolati dal client dai
+`scorers` già presenti sulle partite del calendario. Questo tiene le chiamate RapidAPI al minimo.
 
 È **idempotente**: nei giorni senza partite da chiudere non fa nessuna chiamata a SofaScore.
 L'import manuale via JSON nell'admin resta disponibile come fallback.
@@ -77,7 +78,7 @@ netlify functions:invoke results-sync
 ```
 
 Oppure dal pannello Netlify → Functions → `results-sync` → **Run**.
-Controlla i log: `results-sync ok: N partite chiuse, M bomber aggiornati`
+Controlla i log: `results-sync ok: N partite chiuse (punti bomber: derivati lato app dai marcatori)`
 (oppure `nessuna giornata giocata il … — skip` se la guardia è attiva e non è forzata).
 
 ## Note
