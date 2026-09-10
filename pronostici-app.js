@@ -1451,6 +1451,30 @@ function checkPred(type, res, threshold) {
 }
 
 /* ═══════════════════════════════════════════════════════
+   PUNTEGGIO UTENTE — fonte unica condivisa
+   Classifica e Statistiche usano QUESTA funzione, così non
+   possono più divergere. Ritorna il totale + il dettaglio.
+═══════════════════════════════════════════════════════ */
+function computeUserScore(pid) {
+  const bomberId = S.scelteStagionali?.[pid]?.giocatoreId || null;
+  const perG = {};              // giornata -> punti (pronostici + bomber)
+  const details = [];           // partite che danno punti: { id, f, mp, bp, hasPred }
+  let matchPts = 0, bomberPts = 0;
+  for (const [id, f] of Object.entries(S.fixtures || {})) {
+    if (f.status !== 'finished') continue;
+    const p  = f.preds?.[pid];
+    const mp = p ? computeFixturePoints(f, p) : 0;
+    // Bomber: +3 per ogni partita in cui il bomber stagionale ha segnato (cap per match)
+    const bp = (bomberId && (f.scorers || []).includes(bomberId)) ? PTS_BOMBER : 0;
+    if (mp || bp) details.push({ id, f: { id, ...f }, mp, bp, hasPred: !!p });
+    matchPts += mp; bomberPts += bp;
+    if (f.giornata != null) perG[f.giornata] = (perG[f.giornata] || 0) + mp + bp;
+  }
+  const adjust = Number(S.pointsAdjust?.[pid] || 0);
+  return { matchPts, bomberPts, adjust, total: matchPts + bomberPts + adjust, perG, details, bomberId };
+}
+
+/* ═══════════════════════════════════════════════════════
    RENDER CLASSIFICA
 ═══════════════════════════════════════════════════════ */
 function renderClassifica() {
@@ -1461,20 +1485,8 @@ function renderClassifica() {
   const giornate = [...new Set(fixtures.map(f => f.giornata).filter(g => g != null))].sort((a, b) => a - b);
 
   const rows = Object.keys(S.parti).map(pid => {
-    const bomberId = S.scelteStagionali?.[pid]?.giocatoreId;
-    const perG = {};             // giornata -> punti (box + bomber)
-    let sum = 0;
-    for (const f of fixtures) {
-      if (f.status !== 'finished') continue;
-      const p = f.preds?.[pid];
-      let pg = p ? computeFixturePoints(f, p) : 0;
-      // Punti bomber: +3 per ogni partita in cui il bomber ha segnato (cap per match)
-      if (bomberId && (f.scorers || []).includes(bomberId)) pg += PTS_BOMBER;
-      if (f.giornata != null) perG[f.giornata] = (perG[f.giornata] || 0) + pg;
-      sum += pg;
-    }
-    const adjust = Number(S.pointsAdjust?.[pid] || 0);
-    return { uid: pid, nome: S.parti[pid]?.nome || '?', perG, total: sum + adjust };
+    const sc = computeUserScore(pid);
+    return { uid: pid, nome: S.parti[pid]?.nome || '?', perG: sc.perG, total: sc.total };
   }).sort((a, b) => b.total - a.total);
 
   const body = rows.length ? rows.map((r, i) => `
@@ -1570,10 +1582,36 @@ function renderStatistiche() {
   const userBlocks = parts.map(pid => {
     const sc   = S.scelteStagionali?.[pid];
     const sofa = sc?.squadraId ? S.database.squadre?.[sc.squadraId]?.sofaId : null;
-    let fx     = fixturesOfSofa(sofa);
+    const allFx = fixturesOfSofa(sofa);                 // squadra corrente, non filtrata
+    let fx     = allFx;
     if (statGiornata !== '') fx = fx.filter(f => Number(f.giornata) === gFilter);
     const isMe = pid === uid;
     const openAttr = (isMe || statGiornata !== '') ? ' open' : '';
+
+    // Punteggio ufficiale (stessa fonte della Classifica) + eventuali punti su
+    // partite che NON sono della squadra corrente (quindi non nella lista qui sotto).
+    const score    = computeUserScore(pid);
+    const teamIds  = new Set(allFx.map(f => f.id));
+    const extra    = score.details.filter(d => !teamIds.has(d.id));
+    const extraPts = extra.reduce((s, d) => s + d.mp + d.bp, 0);
+    const brkHtml = sc?.squadraId ? `
+      <div class="stat-breakdown">
+        <span class="stat-brk-tot">Totale ${score.total}</span>
+        <span class="stat-brk-part">pronostici ${score.matchPts}</span>
+        <span class="stat-brk-part">bomber ${score.bomberPts}</span>
+        ${score.adjust ? `<span class="stat-brk-part">rettifica ${score.adjust > 0 ? '+' : ''}${score.adjust}</span>` : ''}
+      </div>` : '';
+    const extraHtml = extra.length ? `
+      <div class="stat-extra">
+        <div class="stat-extra-head">⚠️ Punti non legati alla squadra attuale: +${extraPts}</div>
+        ${extra.map(d => `<div class="stat-fx-row">
+          <div class="stat-fx-match">
+            <span class="stat-fx-teams">${esc(d.f.home)} <span class="stat-fx-vs">vs</span> ${esc(d.f.away)}</span>
+            <span class="stat-fx-meta">${d.f.giornata != null ? d.f.giornata + 'ª · ' : ''}<strong>${d.f.homeGoals}—${d.f.awayGoals}</strong></span>
+          </div>
+          <div class="stat-fx-pred">${d.hasPred ? `<span class="stat-pred">${esc(boxPredLabel(d.f.preds?.[pid]))}</span>` : ''}${d.bp ? '<span class="stat-pred">⚽ bomber</span>' : ''}<span class="stat-pts">+${d.mp + d.bp}</span></div>
+        </div>`).join('')}
+      </div>` : '';
 
     let inner;
     if (!sc?.squadraId) {
@@ -1606,9 +1644,12 @@ function renderStatistiche() {
     return `<details class="stat-user"${openAttr}>
       <summary>
         <span class="stat-user-name">${esc(nomeOf(pid))}${isMe ? '<span class="you-badge">Tu</span>' : ''}</span>
+        ${sc?.squadraId ? `<span class="stat-user-total">${score.total} pt</span>` : ''}
         ${countLabel ? `<span class="stat-user-count">${countLabel}</span>` : ''}
       </summary>
+      ${brkHtml}
       ${inner}
+      ${extraHtml}
     </details>`;
   }).join('');
 
