@@ -121,10 +121,26 @@ async function sofa(path) {
 const eventsOf   = d => d?.events || d?.data?.events || d?.data || [];
 const isFinished = e => e?.status?.type === 'finished' || e?.status?.code === 100;
 
-const _incCache = new Map();   // eventId → [playerId,...]
+// Marcatori (un elemento per gol) di una partita, con DUE livelli di cache per
+// non richiamare mai due volte SofaScore per lo stesso evento:
+//  1) _incCache      → cache in memoria, valida per la singola esecuzione;
+//  2) _dbInc/_dbIncNew → cache PERSISTENTE su Realtime DB (pronostici/sofaCache/
+//     incidents/$eventId = csv degli id, "" per 0 gol). Precaricata a inizio run
+//     e riscritta a fine run con le sole voci nuove. Le partite chiuse hanno
+//     marcatori definitivi, quindi la cache non scade.
+const _incCache = new Map();   // eventId → [playerId,...]  (per-run)
+let _dbInc = {};               // eventId → csv (cache DB precaricata)
+const _dbIncNew = {};          // eventId → csv (voci nuove da persistere)
 async function scorersOf(eventId) {
   const k = String(eventId);
   if (_incCache.has(k)) return _incCache.get(k);
+  // Cache persistente: nessuna chiamata a SofaScore per eventi già visti.
+  if (Object.prototype.hasOwnProperty.call(_dbInc, k)) {
+    const csv = _dbInc[k];
+    const cached = csv ? String(csv).split(',').filter(Boolean) : [];
+    _incCache.set(k, cached);
+    return cached;
+  }
   let out = [];
   try {
     const d = await sofa(`/matches/get-incidents?matchId=${eventId}`);
@@ -132,6 +148,7 @@ async function scorersOf(eventId) {
     out = inc
       .filter(i => i.incidentType === 'goal' && i.incidentClass !== 'ownGoal' && i.player?.id)
       .map(i => String(i.player.id));
+    _dbIncNew[k] = out.join(',');   // persisti (anche "" per 0 gol); errori non cachati
   } catch (e) { console.error('scorersOf', eventId, e.message); }
   _incCache.set(k, out);
   return out;
@@ -198,16 +215,26 @@ export default async function handler() {
     return new Response(m);
   }
 
-  const [leghe, database] = await Promise.all([
+  const [leghe, database, sofaInc] = await Promise.all([
     dbGet('pronostici/leghe'),
-    dbGet('pronostici/database')
+    dbGet('pronostici/database'),
+    dbGet('pronostici/sofaCache/incidents')   // cache persistente marcatori
   ]);
   const db = { squadre: database?.squadre || {}, giocatori: database?.giocatori || {} };
+  _dbInc = sofaInc || {};
   const cutoff = now - RESULT_DELAY_H * 3600 * 1000;
 
-  let fixturesClosed = 0;
+  let fixturesClosed = 0, bomberPurged = 0;
 
   for (const [legaId, lega] of Object.entries(leghe || {})) {
+    // Pulizia una-tantum del vecchio nodo bomberPoints (non piu' usato: i punti
+    // bomber sono derivati lato app dai marcatori). Auto-limitante: una volta
+    // cancellato non viene piu' trovato nei run successivi.
+    if (lega.bomberPoints !== undefined) {
+      await dbUpdate(`pronostici/leghe/${legaId}`, { bomberPoints: null });
+      bomberPurged++;
+    }
+
     const fixtures = lega.fixtures || {};
     const updates = {};
 
@@ -228,7 +255,14 @@ export default async function handler() {
     }
   }
 
-  const msg = `results-sync ok: ${fixturesClosed} partite chiuse (punti bomber: derivati lato app dai marcatori)`;
+  // Persisti le nuove voci nella cache marcatori (le usano i run/recuperi futuri).
+  if (Object.keys(_dbIncNew).length) {
+    await dbUpdate('pronostici/sofaCache/incidents', _dbIncNew);
+  }
+
+  const msg = `results-sync ok: ${fixturesClosed} partite chiuse, ${Object.keys(_dbIncNew).length} marcatori messi in cache`
+    + (bomberPurged ? `, ${bomberPurged} bomberPoints ripuliti` : '')
+    + ` (punti bomber: derivati lato app dai marcatori)`;
   console.log(msg);
   return new Response(msg);
 }

@@ -60,7 +60,6 @@ let S = {
   miaScelta       : null,
   myLeghe         : [],    // leghe a cui l'utente partecipa: [{id, nome}]
   fixtures        : {},    // partite europee: { $id: {homeSofaId,awaySofaId,home,away,kickoff,competizione,status,homeGoals,awayGoals,scorers} }
-  bomberPoints    : {},    // punti bomber per utente: { $uid: n } (importati)
   pointsAdjust    : {}     // rettifiche punti manuali dell'admin: { $uid: n } (anche negativi)
 };
 
@@ -493,7 +492,7 @@ function exitLega() {
   _booting = false;
   localStorage.removeItem(STORAGE_KEY);
   S.user.legaId = null;
-  S.legaInfo = null; S.parti = {}; S.fixtures = {}; S.bomberPoints = {};
+  S.legaInfo = null; S.parti = {}; S.fixtures = {};
   S.isAdmin = false; S.tab = 'schedina';
   // S.database, S.isSuperadmin, S.superadminUid restano: sono globali (non per-lega)
   S.scelteStagionali = {}; S.miaScelta = null;
@@ -632,12 +631,6 @@ function loadLega(legaId) {
     if (S.tab === 'classifica')   renderClassifica();
     if (S.tab === 'statistiche')  renderStatistiche();
     if (S.tab === 'admin')        renderAdmin();
-  });
-
-  // ── Punti bomber (importati) ──
-  _on(`pronostici/leghe/${legaId}/bomberPoints`, snap => {
-    S.bomberPoints = snap.val() || {};
-    if (S.tab === 'classifica') renderClassifica();
   });
 
   // ── Rettifiche punti manuali (admin) ──
