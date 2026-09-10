@@ -1259,6 +1259,16 @@ input, select, button { font-family: inherit; font-size: 1rem; }
 .fx-field { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; color: var(--text3); }
 .fx-field > span { text-transform: uppercase; letter-spacing: .04em; }
 .fx-json { width: 100%; min-height: 58px; font-family: monospace; font-size: .74rem; }
+/* Editor marcatori (admin risultati): un giocatore + numero di gol */
+.adm-scorers-list { display: flex; flex-direction: column; gap: .35rem; margin: .5rem 0; }
+.adm-scorer-row {
+  display: flex; align-items: center; gap: .5rem;
+  background: var(--bg3); border: 1px solid var(--border2); border-radius: 8px;
+  padding: .35rem .5rem;
+}
+.adm-scorer-name { flex: 1; min-width: 0; font-size: .85rem; font-weight: 600; }
+.adm-scorer-goals { display: flex; align-items: center; gap: .3rem; font-size: .74rem; color: var(--text3); white-space: nowrap; }
+.adm-scorer-goals input { width: 3.2rem; }
 
 .fx-list { display: flex; flex-direction: column; gap: .4rem; }
 .fx-row { background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem; }

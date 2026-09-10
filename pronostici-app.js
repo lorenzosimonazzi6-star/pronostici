@@ -70,7 +70,7 @@ let draftBox = { fixtureId: null, secco: null, triEsito: null, triGgng: null, tr
 // Selezione corrente nel pannello admin "Gestione partecipanti"
 let admSel = { user: null, fx: null };
 // Selezione corrente per l'inserimento manuale dei risultati
-let admRes = { comp: '', giornata: '', fx: null };
+let admRes = { comp: '', giornata: '', fx: null, scorerGoals: {} };
 // Stato aperto/chiuso delle sezioni admin (persistito tra i re-render)
 let admOpen = { db: true, fx: true, gdb: true };
 
@@ -718,9 +718,18 @@ function boxPredLabel(p) {
   return out.join(' · ') || '—';
 }
 
+// Numero di gol segnati da un giocatore in una partita: conta le occorrenze
+// del suo id in scorers (la sync inserisce un elemento per ogni gol → una
+// tripletta compare 3 volte). Retro-compatibile coi vecchi dati (1 occorrenza).
+function goalsInFixture(f, playerId) {
+  if (!playerId) return 0;
+  return (f.scorers || []).filter(id => String(id) === String(playerId)).length;
+}
+
 // Punti del box "La mia squadra" per una partita finita. Le 4 sezioni sono
 // indipendenti e i punti si sommano:
-//  secco 1X2 (+1) · tricombo 1X2+GG/NG+O/U2.5 (+5) · risultato esatto (+8) · marcatore (+3)
+//  secco 1X2 (+2) · tricombo 1X2+GG/NG+O/U2.5 (+5) · risultato esatto (+8) ·
+//  marcatore (+3 per OGNI gol del giocatore scelto: tripletta = +9)
 function computeFixturePoints(f, p) {
   if (!p || f.status !== 'finished') return 0;
   const res = { homeGoals: f.homeGoals, awayGoals: f.awayGoals };
@@ -729,7 +738,7 @@ function computeFixturePoints(f, p) {
   if (p.triEsito && p.triGgng && p.triOu
       && checkPred(p.triEsito, res) && checkPred(p.triGgng, res) && checkPred(p.triOu, res)) pts += PTS_BOX_TRICOMBO;
   if (p.esattoH != null && p.esattoA != null && Number(p.esattoH) === f.homeGoals && Number(p.esattoA) === f.awayGoals) pts += PTS_BOX_ESATTO;
-  if (p.marcatore && (f.scorers || []).includes(p.marcatore)) pts += PTS_BOX_SCORER;
+  if (p.marcatore) pts += PTS_BOX_SCORER * goalsInFixture(f, p.marcatore);
   return pts;
 }
 
@@ -922,7 +931,7 @@ function buildBoxPrediction(f) {
     </div>
 
     ${allPlayers.length ? `<div class="combo-group box-sec">
-      <label>⚽ Marcatore <span class="pts-tag">+3</span></label>
+      <label>⚽ Marcatore <span class="pts-tag">+3 / gol</span></label>
       <input type="text" id="box-marc-search" class="scelta-select" style="margin-bottom:.5rem"
              placeholder="🔎 Cerca un marcatore…" oninput="refreshBoxMarc()"
              autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -1930,11 +1939,23 @@ function renderAdmin() {
               <span style="font-size:.8rem;color:var(--text3)">${esc(resFx.home)} - ${esc(resFx.away)}</span>
             </div>
             <div class="form-group" style="margin-top:.5rem">
-              <label>⚽ Marcatori — chi ha segnato</label>
-              ${resPlayers.length ? `<select id="adm-res-scorers" class="scelta-select" multiple size="8" style="height:auto">
-                ${resPlayers.map(([id, g]) => `<option value="${esc(id)}" ${(resFx.scorers || []).includes(id) ? 'selected' : ''}>${esc(g.nome)} — ${esc(g.squadraNome || '')}</option>`).join('')}
+              <label>⚽ Marcatori — chi ha segnato e quanti gol</label>
+              ${resPlayers.length ? `
+              <select class="scelta-select" onchange="admAddScorer(this.value); this.value=''">
+                <option value="">+ Aggiungi marcatore…</option>
+                ${resPlayers.filter(([id]) => !admRes.scorerGoals[id]).map(([id, g]) => `<option value="${esc(id)}">${esc(g.nome)} — ${esc(g.squadraNome || '')}</option>`).join('')}
               </select>
-              <p class="admin-hint">Ctrl/Cmd + clic per selezionare più giocatori. Doppietta/tripletta: seleziona il giocatore una sola volta. I punti bomber si calcolano da qui.</p>`
+              <div class="adm-scorers-list">
+                ${Object.keys(admRes.scorerGoals).length ? Object.entries(admRes.scorerGoals).map(([id, n]) => {
+                  const g = S.database.giocatori?.[id];
+                  return `<div class="adm-scorer-row">
+                    <span class="adm-scorer-name">${esc(g?.nome || id)}${g?.squadraNome ? ` <span style="color:var(--text3)">— ${esc(g.squadraNome)}</span>` : ''}</span>
+                    <label class="adm-scorer-goals">gol <input type="number" min="1" max="9" value="${n}" oninput="admSetScorerGoals('${esc(id)}', this.value)" style="${numStyle}"></label>
+                    <button class="btn-sm btn-danger" onclick="admRemoveScorer('${esc(id)}')" title="Rimuovi marcatore"><span class="material-icons-round">close</span></button>
+                  </div>`;
+                }).join('') : '<p class="admin-hint" style="margin:.3rem 0">Nessun marcatore inserito.</p>'}
+              </div>
+              <p class="admin-hint">Aggiungi ogni marcatore e indica i gol segnati in questa partita. Marcatore del pronostico: <strong>+3 per ogni gol</strong> (tripletta = +9). Bomber stagionale: +3 a partita anche con doppietta/tripletta.</p>`
                 : '<p class="admin-hint">Rose non disponibili per questa partita (DB competizione non caricato).</p>'}
             </div>
             <div class="admin-actions"><button class="btn-primary" onclick="admSaveResult()"><span class="material-icons-round">save</span> Salva risultato e marcatori</button></div>
@@ -2208,10 +2229,34 @@ async function removeFixture(id) {
 
 // Inserimento manuale risultati: selezione competizione → giornata → partita
 function admResSet(field, val) {
-  if (field === 'comp')          { admRes.comp = val; admRes.giornata = ''; admRes.fx = null; }
-  else if (field === 'giornata') { admRes.giornata = val; admRes.fx = null; }
-  else if (field === 'fx')       { admRes.fx = val || null; }
+  if (field === 'comp')          { admRes.comp = val; admRes.giornata = ''; admRes.fx = null; admRes.scorerGoals = {}; }
+  else if (field === 'giornata') { admRes.giornata = val; admRes.fx = null; admRes.scorerGoals = {}; }
+  else if (field === 'fx')       { admRes.fx = val || null; admRes.scorerGoals = scorerGoalsFromFixture(admRes.fx); }
   renderAdmin();
+}
+
+// Ricava la mappa { idGiocatore: numeroGol } dai marcatori salvati di una partita
+// (l'array scorers contiene un elemento per ogni gol).
+function scorerGoalsFromFixture(fxId) {
+  const out = {};
+  const scorers = fxId ? (S.fixtures[fxId]?.scorers || []) : [];
+  for (const id of scorers) {
+    if (S.database.giocatori?.[id]) out[id] = (out[id] || 0) + 1;
+  }
+  return out;
+}
+
+function admAddScorer(id) {
+  if (!id) return;
+  if (!admRes.scorerGoals[id]) admRes.scorerGoals[id] = 1;
+  renderAdmin();
+}
+function admRemoveScorer(id) {
+  delete admRes.scorerGoals[id];
+  renderAdmin();
+}
+function admSetScorerGoals(id, val) {
+  admRes.scorerGoals[id] = Math.max(1, Math.floor(Number(val) || 1));
 }
 
 // Salva risultato + marcatori di una partita (imposta status='finished').
@@ -2223,8 +2268,14 @@ async function admSaveResult() {
   // Basta compilare un campo: l'altro vuoto vale 0.
   if ((h === '' || h == null) && (a === '' || a == null)) return toast('Inserisci il risultato', 'err');
   const numOr0 = v => { const n = Number(v); return (v === '' || v == null || isNaN(n)) ? 0 : n; };
-  const sel = document.getElementById('adm-res-scorers');
-  const scorers = sel ? [...sel.selectedOptions].map(o => o.value).filter(id => S.database.giocatori[id]) : [];
+  // scorers: un elemento per ogni gol (doppietta/tripletta → id ripetuto),
+  // così il marcatore del pronostico vale +3 per ogni gol.
+  const scorers = [];
+  for (const [id, n] of Object.entries(admRes.scorerGoals || {})) {
+    if (!S.database.giocatori[id]) continue;
+    const c = Math.max(1, Math.floor(Number(n) || 1));
+    for (let i = 0; i < c; i++) scorers.push(id);
+  }
   loading(true);
   try {
     await db.ref(`pronostici/leghe/${S.user.legaId}/fixtures/${admRes.fx}`).update({
