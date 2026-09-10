@@ -1465,17 +1465,25 @@ function checkPred(type, res, threshold) {
    possono più divergere. Ritorna il totale + il dettaglio.
 ═══════════════════════════════════════════════════════ */
 function computeUserScore(pid) {
-  const bomberId = S.scelteStagionali?.[pid]?.giocatoreId || null;
+  const sc = S.scelteStagionali?.[pid];
+  const bomberId = sc?.giocatoreId || null;
+  // Squadra attualmente scelta dall'utente: i punti dei PRONOSTICI contano solo
+  // per le SUE partite. Un pronostico su una partita di una squadra poi
+  // abbandonata (cambio squadra) non fa piu' punti.
+  const teamSofa = sc?.squadraId ? (S.database.squadre?.[sc.squadraId]?.sofaId ?? null) : null;
   const perG = {};              // giornata -> punti (pronostici + bomber)
   const details = [];           // partite che danno punti: { id, f, mp, bp, hasPred }
   let matchPts = 0, bomberPts = 0;
   for (const [id, f] of Object.entries(S.fixtures || {})) {
     if (f.status !== 'finished') continue;
+    const isTeamFx = teamSofa != null &&
+      (String(f.homeSofaId) === String(teamSofa) || String(f.awaySofaId) === String(teamSofa));
     const p  = f.preds?.[pid];
-    const mp = p ? computeFixturePoints(f, p) : 0;
-    // Bomber: +3 per ogni partita in cui il bomber stagionale ha segnato (cap per match)
+    const mp = (isTeamFx && p) ? computeFixturePoints(f, p) : 0;   // solo partite della squadra attuale
+    // Bomber: +3 per ogni partita in cui il bomber stagionale ha segnato (cap per
+    // match), indipendente dalla squadra scelta (il bomber e' un giocatore libero).
     const bp = (bomberId && (f.scorers || []).includes(bomberId)) ? PTS_BOMBER : 0;
-    if (mp || bp) details.push({ id, f: { id, ...f }, mp, bp, hasPred: !!p });
+    if (mp || bp) details.push({ id, f: { id, ...f }, mp, bp, hasPred: isTeamFx && !!p });
     matchPts += mp; bomberPts += bp;
     if (f.giornata != null) perG[f.giornata] = (perG[f.giornata] || 0) + mp + bp;
   }
@@ -1612,7 +1620,7 @@ function renderStatistiche() {
       </div>` : '';
     const extraHtml = extra.length ? `
       <div class="stat-extra">
-        <div class="stat-extra-head">⚠️ Punti non legati alla squadra attuale: +${extraPts}</div>
+        <div class="stat-extra-head">⚽ Gol del bomber in altre partite: +${extraPts}</div>
         ${extra.map(d => `<div class="stat-fx-row">
           <div class="stat-fx-match">
             <span class="stat-fx-teams">${esc(d.f.home)} <span class="stat-fx-vs">vs</span> ${esc(d.f.away)}</span>
