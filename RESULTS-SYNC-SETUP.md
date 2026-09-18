@@ -1,13 +1,14 @@
 # Recupero automatico risultati da SofaScore
 
-La Netlify Function `netlify/functions/results-sync.mjs` gira **mercoledì, giovedì e
-venerdì alle 00:00 UTC** (= 01:00 CET / 02:00 CEST) e recepisce le partite del **giorno
-precedente** (Champions/Europa martedì e mercoledì, Europa/Conference giovedì).
+La Netlify Function `netlify/functions/results-sync.mjs` gira **ogni giorno alle 00:00 UTC**
+(= 01:00 CET / 02:00 CEST) e recepisce le partite già concluse.
 
-Si attiva **solo il giorno dopo una giornata di gioco**: il file contiene l'elenco delle
-date della fase campionato (`PLAY_DATES`) e, se "ieri" non è fra queste, esce subito senza
-fare nulla. Fuori dalle giornate quindi non tocca né SofaScore né il database. Per forzare
-comunque l'esecuzione (test / recuperi) imposta l'env `SYNC_FORCE=1`.
+Le "date di gioco" **non sono più hardcodate**: la function guarda i **calci d'inizio reali**
+delle partite nel calendario (DB) e lavora solo se c'è almeno una partita **non ancora chiusa**
+iniziata da ≥ `RESULT_DELAY_H` ore e non più vecchia di `RESULT_LOOKBACK_H` ore (default 7 giorni,
+per coprire eventuali run saltati). Nei giorni senza partite da chiudere esce subito: solo
+letture del DB, **zero** chiamate a SofaScore. Per forzare l'esecuzione ignorando anche la
+finestra temporale (test / recuperi vecchi) imposta l'env `SYNC_FORCE=1`.
 
 Per ogni lega recepisce da SofaScore i **risultati + marcatori** delle partite già
 iniziate (da ≥ 3 ore) e non ancora chiuse → scrive `homeGoals/awayGoals/scorers/status='finished'`.
@@ -54,23 +55,23 @@ Netlify → **Site settings → Environment variables**:
 | `RAPIDAPI_KEY` | la tua chiave RapidAPI |
 | `FIREBASE_SERVICE_ACCOUNT` | il JSON del service account (base64 o grezzo) |
 | `FIREBASE_DB_URL` | *(opzionale)* URL del Realtime Database — default già impostato |
-| `EURO_TOURNAMENTS` | *(opzionale)* id competizioni, default `7,679,17015` (Champions, Europa, Conference) |
 | `RESULT_DELAY_H` | *(opzionale)* ore dopo il kickoff prima di leggere il risultato, default `3` |
-| `SYNC_FORCE` | *(opzionale)* `1` per eseguire ignorando la guardia sulle date (test/recuperi) |
+| `RESULT_LOOKBACK_H` | *(opzionale)* finestra max all'indietro per recepire una partita non chiusa, default `168` (7 giorni) |
+| `SYNC_FORCE` | *(opzionale)* `1` per eseguire ignorando la guardia e la finestra temporale (test/recuperi) |
 
 ## 4. Deploy e schedulazione
 
 La function non ha dipendenze npm. Al deploy Netlify registra la Scheduled Function
-(lo schedule `0 0 * * 3,4,5` — mer/gio/ven — è dichiarato nel file). Verifica in Netlify →
+(lo schedule `0 0 * * *` — ogni giorno — è dichiarato nel file). Verifica in Netlify →
 **Functions** che `results-sync` compaia con il badge *Scheduled*.
 
-> **Date di gioco.** L'elenco `PLAY_DATES` in cima al file copre la stagione 2026/27. Se il
-> calendario cambia (rinvii, nuove giornate) aggiorna quelle date. Per un recupero fuori
-> finestra puoi lanciare la function con `SYNC_FORCE=1` impostata.
+> **Date di gioco.** Non serve più mantenerle a mano: la function le deduce dai calci
+> d'inizio reali del calendario caricato. Se una partita non venisse chiusa entro
+> `RESULT_LOOKBACK_H` ore (default 7 giorni), lanciala con `SYNC_FORCE=1` per il recupero.
 
 ## 5. Test manuale (consigliato prima di fidarsi del cron)
 
-Imposta temporaneamente `SYNC_FORCE=1` (così non aspetta una data di gioco), poi con la
+Imposta temporaneamente `SYNC_FORCE=1` (così ignora guardia e finestra temporale), poi con la
 [Netlify CLI](https://docs.netlify.com/cli/get-started/):
 
 ```bash
@@ -78,8 +79,8 @@ netlify functions:invoke results-sync
 ```
 
 Oppure dal pannello Netlify → Functions → `results-sync` → **Run**.
-Controlla i log: `results-sync ok: N partite chiuse (punti bomber: derivati lato app dai marcatori)`
-(oppure `nessuna giornata giocata il … — skip` se la guardia è attiva e non è forzata).
+Controlla i log: `results-sync ok: N partite chiuse …`
+(oppure `nessuna partita da chiudere nella finestra — skip` se la guardia è attiva e non è forzata).
 
 ## Note
 

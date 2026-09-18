@@ -19,33 +19,17 @@
 
 import crypto from 'node:crypto';
 
-// Mer/Gio/Ven alle 00:00 UTC (= 01:00 CET / 02:00 CEST): recepisce le partite del
-// giorno prima (Champions/Europa mar-mer, Europa/Conference gio).
-export const config = { schedule: '0 0 * * 3,4,5' };
+// Ogni giorno alle 00:00 UTC (= 01:00 CET / 02:00 CEST). Nei giorni senza partite
+// da chiudere la guardia esce subito (solo letture DB, zero chiamate a SofaScore):
+// girare ogni giorno è quindi sicuro e rende la sync indipendente dal giorno della
+// settimana in cui si gioca (Champions/Europa/Conference mar-mer-gio o recuperi).
+export const config = { schedule: '0 0 * * *' };
 
-// Date (fuso Europe/Rome) in cui si giocano le partite della fase campionato: la
-// sync lavora solo il giorno DOPO una di queste (imposta SYNC_FORCE=1 per forzare).
-const PLAY_DATES = new Set([
-  '2026-09-08', '2026-09-09', '2026-09-10',   // 1ª giornata
-  '2026-10-13', '2026-10-14',                 // 2ª
-  '2026-10-20', '2026-10-21',                 // 3ª
-  '2026-11-03', '2026-11-04',                 // 4ª
-  '2026-11-24', '2026-11-25',                 // 5ª
-  '2026-12-08', '2026-12-09',                 // 6ª
-  '2027-01-19', '2027-01-20',                 // 7ª
-  '2027-01-27'                                // 8ª
-]);
-function romeDate(ms) {
-  const p = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(new Date(ms));
-  const g = t => p.find(x => x.type === t).value;
-  return `${g('year')}-${g('month')}-${g('day')}`;
-}
-function yesterdayRome(now) {
-  const today = romeDate(now);
-  return romeDate(new Date(`${today}T12:00:00Z`).getTime() - 24 * 3600 * 1000);
-}
+// Le "date di gioco" NON sono più hardcodate: la sync decide se lavorare
+// guardando i calci d'inizio reali delle partite nel calendario (DB). Elabora le
+// partite non ancora chiuse iniziate da ≥ RESULT_DELAY_H ore e non più vecchie di
+// RESULT_LOOKBACK_H ore; se non ce n'è nessuna esce senza chiamare SofaScore
+// (salvo SYNC_FORCE=1, che ignora anche la finestra temporale per i recuperi).
 
 const RAPID_HOST = 'sofascore.p.rapidapi.com';
 const RAPID_KEY  = process.env.RAPIDAPI_KEY;
@@ -53,6 +37,9 @@ const DB_URL     = (process.env.FIREBASE_DB_URL
   || 'https://pronostici-eac95-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/$/, '');
 const SA_RAW     = process.env.FIREBASE_SERVICE_ACCOUNT || '';
 const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
+// Finestra massima all'indietro (ore) entro cui una partita non chiusa viene
+// ancora recepita: copre eventuali run saltati. Default 7 giorni.
+const RESULT_LOOKBACK_H = Number(process.env.RESULT_LOOKBACK_H || 168);
 
 // ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
 function serviceAccount() {
@@ -206,14 +193,8 @@ export default async function handler() {
     return new Response('missing env', { status: 500 });
   }
 
-  const now = Date.now();
-  // Attiva solo il giorno dopo una giornata di gioco (salvo SYNC_FORCE=1).
-  const yest = yesterdayRome(now);
-  if (process.env.SYNC_FORCE !== '1' && !PLAY_DATES.has(yest)) {
-    const m = `results-sync: nessuna giornata giocata il ${yest} — skip`;
-    console.log(m);
-    return new Response(m);
-  }
+  const now    = Date.now();
+  const forced = process.env.SYNC_FORCE === '1';
 
   const [leghe, database, sofaInc] = await Promise.all([
     dbGet('pronostici/leghe'),
@@ -222,7 +203,24 @@ export default async function handler() {
   ]);
   const db = { squadre: database?.squadre || {}, giocatori: database?.giocatori || {} };
   _dbInc = sofaInc || {};
-  const cutoff = now - RESULT_DELAY_H * 3600 * 1000;
+
+  const cutoff = now - RESULT_DELAY_H    * 3600 * 1000;   // iniziata da ≥ RESULT_DELAY_H ore
+  const oldest = now - RESULT_LOOKBACK_H * 3600 * 1000;   // non più vecchia di RESULT_LOOKBACK_H ore
+  // Una partita è "da chiudere" se: non finita, con id SofaScore, calcio d'inizio
+  // già passato di ≥ RESULT_DELAY_H ore e (salvo SYNC_FORCE) entro la finestra.
+  const isClosable = f => !!f && f.status !== 'finished' && f.homeSofaId && f.awaySofaId
+    && (f.kickoff || 0) <= cutoff
+    && (forced || (f.kickoff || 0) >= oldest);
+
+  // Guardia dedotta dal calendario reale (sostituisce PLAY_DATES): se nessuna lega
+  // ha partite da chiudere, esci senza nessuna chiamata a SofaScore.
+  const anyClosable = Object.values(leghe || {})
+    .some(lega => Object.values(lega.fixtures || {}).some(isClosable));
+  if (!forced && !anyClosable) {
+    const m = 'results-sync: nessuna partita da chiudere nella finestra — skip';
+    console.log(m);
+    return new Response(m);
+  }
 
   let fixturesClosed = 0, bomberPurged = 0;
 
@@ -239,8 +237,7 @@ export default async function handler() {
     const updates = {};
 
     for (const [fxId, f] of Object.entries(fixtures)) {
-      if (f.status === 'finished' || !f.homeSofaId || !f.awaySofaId) continue;
-      if ((f.kickoff || 0) > cutoff) continue;                 // non ancora (probabilmente) finita
+      if (!isClosable(f)) continue;
       const res = await resolveMatch(f);
       if (!res) continue;                                      // non trovata / non conclusa
       updates[`${fxId}/homeGoals`] = res.homeGoals;
