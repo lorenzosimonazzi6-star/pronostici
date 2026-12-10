@@ -42,7 +42,7 @@ const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
 const RESULT_LOOKBACK_H = Number(process.env.RESULT_LOOKBACK_H || 168);
 // Chiamate SofaScore in parallelo e budget di tempo (Netlify interrompe la
 // function a ~30 s): dopo TIME_BUDGET_MS non si avviano nuove partite.
-const CONCURRENCY    = Number(process.env.SYNC_CONCURRENCY || 4);
+const CONCURRENCY    = Number(process.env.SYNC_CONCURRENCY || 6);
 const TIME_BUDGET_MS = Number(process.env.SYNC_TIME_BUDGET_MS || 20000);
 
 // ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
@@ -152,8 +152,11 @@ async function scorersOf(eventId) {
       .map(i => String(i.player.id));
     _dbIncNew[k] = out.join(',');   // persisti (anche "" per 0 gol); errori non cachati
   } catch (e) {
-    if (e instanceof FatalApiError) throw e;
+    // Nessun fallback a "0 marcatori": se i marcatori non arrivano la partita NON
+    // va chiusa (altrimenti verrebbe salvata come finita senza marcatori e il run
+    // successivo non la riprenderebbe). L'errore risale a resolveMatch.
     console.error('scorersOf', eventId, e.message);
+    throw e;
   }
   _incCache.set(k, out);
   return out;
