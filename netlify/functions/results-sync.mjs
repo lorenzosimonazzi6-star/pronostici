@@ -198,7 +198,8 @@ async function resolveMatch(f) {
       out = {
         homeGoals: ev.homeScore.current,
         awayGoals: ev.awayScore.current,
-        scorers  : await scorersOf(ev.id),
+        // 0-0: nessun marcatore possibile, inutile chiamare get-incidents.
+        scorers  : (ev.homeScore.current + ev.awayScore.current === 0) ? [] : await scorersOf(ev.id),
         eventId  : ev.id
       };
     }
