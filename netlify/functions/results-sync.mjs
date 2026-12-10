@@ -40,6 +40,10 @@ const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
 // Finestra massima all'indietro (ore) entro cui una partita non chiusa viene
 // ancora recepita: copre eventuali run saltati. Default 7 giorni.
 const RESULT_LOOKBACK_H = Number(process.env.RESULT_LOOKBACK_H || 168);
+// Chiamate SofaScore in parallelo e budget di tempo (Netlify interrompe la
+// function a ~30 s): dopo TIME_BUDGET_MS non si avviano nuove partite.
+const CONCURRENCY    = Number(process.env.SYNC_CONCURRENCY || 4);
+const TIME_BUDGET_MS = Number(process.env.SYNC_TIME_BUDGET_MS || 20000);
 
 // ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
 function serviceAccount() {
@@ -98,11 +102,22 @@ async function dbUpdate(path, data) {
 }
 
 // ── SofaScore (RapidAPI) ─────────────────────────────────────────────────────
+// Errore "fatale" di RapidAPI (chiave/abbonamento/quota): inutile continuare a
+// chiamare, ogni richiesta successiva fallirebbe allo stesso modo.
+class FatalApiError extends Error {}
+const FATAL_STATUS = new Set([401, 403, 429]);
+const FETCH_TIMEOUT_MS = Number(process.env.FETCH_TIMEOUT_MS || 8000);
+
 async function sofa(path) {
   const r = await fetch(`https://${RAPID_HOST}${path}`, {
-    headers: { 'x-rapidapi-key': RAPID_KEY, 'x-rapidapi-host': RAPID_HOST }
+    headers: { 'x-rapidapi-key': RAPID_KEY, 'x-rapidapi-host': RAPID_HOST },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)      // niente chiamate appese
   });
-  if (!r.ok) throw new Error(`SofaScore ${path} → HTTP ${r.status}`);
+  if (!r.ok) {
+    const body = (await r.text().catch(() => '')).slice(0, 200);
+    const msg = `SofaScore ${path} → HTTP ${r.status} ${body}`;
+    throw FATAL_STATUS.has(r.status) ? new FatalApiError(msg) : new Error(msg);
+  }
   return r.json();
 }
 const eventsOf   = d => d?.events || d?.data?.events || d?.data || [];
@@ -136,7 +151,10 @@ async function scorersOf(eventId) {
       .filter(i => i.incidentType === 'goal' && i.incidentClass !== 'ownGoal' && i.player?.id)
       .map(i => String(i.player.id));
     _dbIncNew[k] = out.join(',');   // persisti (anche "" per 0 gol); errori non cachati
-  } catch (e) { console.error('scorersOf', eventId, e.message); }
+  } catch (e) {
+    if (e instanceof FatalApiError) throw e;
+    console.error('scorersOf', eventId, e.message);
+  }
   _incCache.set(k, out);
   return out;
 }
@@ -152,7 +170,10 @@ async function lastMatches(teamSofaId, pages = 1) {
       const evs = eventsOf(d);
       all.push(...evs);
       if (evs.length < 10) break;
-    } catch (e) { console.error('lastMatches', teamSofaId, pg, e.message); break; }
+    } catch (e) {
+      if (e instanceof FatalApiError) throw e;
+      console.error('lastMatches', teamSofaId, pg, e.message); break;
+    }
   }
   _lastCache.set(k, all);
   return all;
@@ -178,7 +199,10 @@ async function resolveMatch(f) {
         eventId  : ev.id
       };
     }
-  } catch (e) { console.error('resolveMatch', key, e.message); }
+  } catch (e) {
+    if (e instanceof FatalApiError) throw e;
+    console.error('resolveMatch', key, e.message);
+  }
   _matchCache.set(key, out);
   return out;
 }
@@ -224,28 +248,49 @@ export default async function handler() {
 
   let fixturesClosed = 0, bomberPurged = 0;
 
+  // 1) Partite uniche da risolvere (stessa coppia home-away in piu' leghe = una
+  //    sola risoluzione). Prima venivano risolte in sequenza dentro il ciclo della
+  //    prima lega e scritte solo a fine lega: con molte partite si sforava il
+  //    limite di 30 s di Netlify e non veniva salvato NULLA.
+  const unique = new Map();   // "home-away" → fixture
+  for (const lega of Object.values(leghe || {}))
+    for (const f of Object.values(lega.fixtures || {}))
+      if (isClosable(f)) unique.set(`${f.homeSofaId}-${f.awaySofaId}`, f);
+
+  // 2) Risoluzione in parallelo (concorrenza limitata) con budget di tempo: oltre
+  //    TIME_BUDGET_MS non si avviano nuove partite, così resta il tempo per
+  //    scrivere sul DB. Le partite rimaste aperte le prende il run successivo.
+  const t0 = Date.now();
+  const queue = [...unique.values()];
+  let fatal = null, skippedForTime = 0;
+  async function worker() {
+    while (queue.length && !fatal) {
+      if (Date.now() - t0 > TIME_BUDGET_MS) { skippedForTime = queue.length; queue.length = 0; break; }
+      const f = queue.shift();
+      try { await resolveMatch(f); }
+      catch (e) { if (e instanceof FatalApiError) fatal = e; else console.error('worker', e.message); }
+    }
+  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+
+  // 3) Scrittura per lega di tutto cio' che e' stato risolto (anche in caso di
+  //    errore fatale: quanto ottenuto prima non va perso).
   for (const [legaId, lega] of Object.entries(leghe || {})) {
-    // Pulizia una-tantum del vecchio nodo bomberPoints (non piu' usato: i punti
-    // bomber sono derivati lato app dai marcatori). Auto-limitante: una volta
-    // cancellato non viene piu' trovato nei run successivi.
+    // Pulizia una-tantum del vecchio nodo bomberPoints (non piu' usato).
     if (lega.bomberPoints !== undefined) {
       await dbUpdate(`pronostici/leghe/${legaId}`, { bomberPoints: null });
       bomberPurged++;
     }
-
-    const fixtures = lega.fixtures || {};
     const updates = {};
-
-    for (const [fxId, f] of Object.entries(fixtures)) {
+    for (const [fxId, f] of Object.entries(lega.fixtures || {})) {
       if (!isClosable(f)) continue;
-      const res = await resolveMatch(f);
-      if (!res) continue;                                      // non trovata / non conclusa
+      const res = _matchCache.get(`${f.homeSofaId}-${f.awaySofaId}`);
+      if (!res) continue;                                      // non trovata / non conclusa / non elaborata
       updates[`${fxId}/homeGoals`] = res.homeGoals;
       updates[`${fxId}/awayGoals`] = res.awayGoals;
       updates[`${fxId}/scorers`]   = res.scorers.filter(id => db.giocatori[id]); // solo id noti al DB
       updates[`${fxId}/status`]    = 'finished';
     }
-
     if (Object.keys(updates).length) {
       await dbUpdate(`pronostici/leghe/${legaId}/fixtures`, updates);
       fixturesClosed += Object.keys(updates).filter(k => k.endsWith('/status')).length;
@@ -257,7 +302,15 @@ export default async function handler() {
     await dbUpdate('pronostici/sofaCache/incidents', _dbIncNew);
   }
 
-  const msg = `results-sync ok: ${fixturesClosed} partite chiuse, ${Object.keys(_dbIncNew).length} marcatori messi in cache`
+  if (fatal) {
+    const m = `results-sync ERRORE RapidAPI (chiave/abbonamento/quota): ${fatal.message} — `
+      + `salvate comunque ${fixturesClosed} partite`;
+    console.error(m);
+    return new Response(m, { status: 502 });   // run marcato come fallito
+  }
+
+  const msg = `results-sync ok: ${[...unique.keys()].filter(k => _matchCache.get(k)).length}/${unique.size} partite chiuse (${fixturesClosed} aggiornamenti nelle leghe), ${Object.keys(_dbIncNew).length} marcatori messi in cache`
+    + (skippedForTime ? `, ${skippedForTime} rinviate per tempo (rilancia o attendi il prossimo run)` : '')
     + (bomberPurged ? `, ${bomberPurged} bomberPoints ripuliti` : '')
     + ` (punti bomber: derivati lato app dai marcatori)`;
   console.log(msg);
