@@ -240,6 +240,13 @@ export default async function handler() {
     return new Response('missing env', { status: 500 });
   }
 
+  // Netlify riusa l'istanza "calda" fra esecuzioni ravvicinate: le cache a livello
+  // di modulo sopravvivrebbero al run precedente (es. partite andate in timeout
+  // rimaste in cache come "non trovate"). Ogni esecuzione riparte da zero.
+  _incCache.clear(); _lastCache.clear(); _matchCache.clear();
+  for (const k of Object.keys(_dbIncNew)) delete _dbIncNew[k];
+  _nextSlot = 0;
+
   const now    = Date.now();
   const forced = process.env.SYNC_FORCE === '1';
 
