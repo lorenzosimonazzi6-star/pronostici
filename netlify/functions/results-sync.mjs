@@ -42,7 +42,7 @@ const RESULT_DELAY_H = Number(process.env.RESULT_DELAY_H || 3);
 const RESULT_LOOKBACK_H = Number(process.env.RESULT_LOOKBACK_H || 168);
 // Chiamate SofaScore in parallelo e budget di tempo (Netlify interrompe la
 // function a ~30 s): dopo TIME_BUDGET_MS non si avviano nuove partite.
-const CONCURRENCY    = Number(process.env.SYNC_CONCURRENCY || 6);
+const CONCURRENCY    = Number(process.env.SYNC_CONCURRENCY || 4);
 const TIME_BUDGET_MS = Number(process.env.SYNC_TIME_BUDGET_MS || 20000);
 
 // ── Firebase Realtime Database (REST + OAuth2 da service account) ─────────────
@@ -108,13 +108,32 @@ class FatalApiError extends Error {}
 const FATAL_STATUS = new Set([401, 403, 429]);
 const FETCH_TIMEOUT_MS = Number(process.env.FETCH_TIMEOUT_MS || 8000);
 
-async function sofa(path) {
+// Limite al secondo del piano RapidAPI (BASIC): le chiamate partono distanziate
+// di almeno RATE_MS (anche con piu' worker in parallelo) e, se arriva comunque
+// un 429 "rate limit per second", si riprova dopo una pausa. Il 429 di quota
+// mensile resta invece un errore fatale.
+const RATE_MS     = Number(process.env.SOFA_RATE_MS || 350);
+const MAX_RETRIES = 3;
+let _nextSlot = 0;
+async function rateSlot() {
+  const now = Date.now();
+  const at = Math.max(now, _nextSlot);
+  _nextSlot = at + RATE_MS;
+  if (at > now) await new Promise(r => setTimeout(r, at - now));
+}
+
+async function sofa(path, attempt = 0) {
+  await rateSlot();
   const r = await fetch(`https://${RAPID_HOST}${path}`, {
     headers: { 'x-rapidapi-key': RAPID_KEY, 'x-rapidapi-host': RAPID_HOST },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)      // niente chiamate appese
   });
   if (!r.ok) {
     const body = (await r.text().catch(() => '')).slice(0, 200);
+    if (r.status === 429 && /per second/i.test(body) && attempt < MAX_RETRIES) {
+      await new Promise(res => setTimeout(res, 1000 * (attempt + 1)));   // 1 s, 2 s, 3 s
+      return sofa(path, attempt + 1);
+    }
     const msg = `SofaScore ${path} → HTTP ${r.status} ${body}`;
     throw FATAL_STATUS.has(r.status) ? new FatalApiError(msg) : new Error(msg);
   }
